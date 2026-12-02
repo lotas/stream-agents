@@ -119,7 +119,7 @@ type UsageDay struct {
 
 type UsageEntry struct {
 	Agent            string  `json:"agent"`
-	Provider         string  `json:"provider"` // empty when the agent does not record one
+	Provider         string  `json:"provider"` // anthropic, Codex's model_provider (openai, openrouter, …), OpenCode's; empty when unknown
 	Model            string  `json:"model"`    // empty when unknown
 	InputTokens      int     `json:"input_tokens"`
 	OutputTokens     int     `json:"output_tokens"`

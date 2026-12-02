@@ -178,3 +178,125 @@ func TestCodexEstimatedCostAcrossModelSwitch(t *testing.T) {
 		t.Fatalf("per-model usage = %+v", u)
 	}
 }
+
+func writeOpenRouterRollout(t *testing.T, root, model string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "codex", "openrouter.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if model != "" {
+		data = []byte(strings.ReplaceAll(string(data), `"model":"google/gemini-4-neon"`, `"model":"`+model+`"`))
+	}
+	path := filepath.Join(root, "rollout-2026-12-02T12-03-29-01a236a3-0000-7000-8000-000000000001.jsonl")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 30000 input of which 20000 cached reads and 3000 cache writes, 1500 output
+// (reasoning included) at gemini-4-neon's fixture prices per million tokens.
+const openrouterFixtureCost = (7000*3 + 20000*.15 + 3000*3.75 + 1500*15) / 1_000_000
+
+func TestCodexOpenRouterSession(t *testing.T) {
+	root := t.TempDir()
+	writeOpenRouterRollout(t, root, "")
+	cs := store.NewCodexStore(root)
+	cs.OpenRouter = loadedCatalogue(t)
+	sessions, err := cs.ListSessions(context.Background())
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions = %+v, err = %v", sessions, err)
+	}
+	s := sessions[0]
+	if s.InputTokens != 7000 || s.CacheReadTokens != 20000 || s.CacheCreationTokens != 3000 || s.OutputTokens != 1500 {
+		t.Fatalf("tokens = %+v", s)
+	}
+	if !s.HasCost || !near(s.Cost, openrouterFixtureCost) {
+		t.Fatalf("cost = %v (has %v), want %v", s.Cost, s.HasCost, openrouterFixtureCost)
+	}
+	if len(s.Usage) != 1 {
+		t.Fatalf("usage = %+v", s.Usage)
+	}
+	u := s.Usage[0]
+	if u.Provider != "openrouter" || u.Model != "google/gemini-4-neon" || !u.HasCost || !near(u.Cost, openrouterFixtureCost) ||
+		u.InputTokens != 7000 || u.CacheCreationTokens != 3000 {
+		t.Fatalf("usage = %+v", u)
+	}
+}
+
+func TestCodexOpenRouterVariantAndUnknownModel(t *testing.T) {
+	for _, tc := range []struct {
+		model  string
+		priced bool
+	}{{"google/gemini-4-neon:nitro", true}, {"mystery/model", false}} {
+		root := t.TempDir()
+		writeOpenRouterRollout(t, root, tc.model)
+		cs := store.NewCodexStore(root)
+		cs.OpenRouter = loadedCatalogue(t)
+		sessions, _ := cs.ListSessions(context.Background())
+		s := sessions[0]
+		if s.HasCost != tc.priced || s.Usage[0].HasCost != tc.priced || s.Usage[0].Provider != "openrouter" {
+			t.Errorf("%s: session %+v", tc.model, s)
+		}
+		if tc.priced && !near(s.Cost, openrouterFixtureCost) {
+			t.Errorf("%s: cost %v", tc.model, s.Cost)
+		}
+	}
+}
+
+func codexProviderOf(t *testing.T, lines ...string) store.ModelUsage {
+	t.Helper()
+	root := t.TempDir()
+	lines = append(lines,
+		`{"timestamp":"2026-01-01T00:00:01Z","type":"turn_context","payload":{"model":"gpt-5.4"}}`,
+		`{"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10}}}}`)
+	path := filepath.Join(root, "rollout-2026-01-01T00-00-00-provider.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cs := store.NewCodexStore(root)
+	cs.OpenRouter = loadedCatalogue(t)
+	sessions, err := cs.ListSessions(context.Background())
+	if err != nil || len(sessions) != 1 || len(sessions[0].Usage) != 1 {
+		t.Fatalf("sessions = %+v, err = %v", sessions, err)
+	}
+	return sessions[0].Usage[0]
+}
+
+func TestCodexProvider(t *testing.T) {
+	// No model_provider: OpenAI, priced from the built-in table.
+	if u := codexProviderOf(t, `{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"cwd":"/x"}}`); u.Provider != "openai" || !u.HasCost {
+		t.Errorf("default provider usage = %+v", u)
+	}
+	// An unknown provider is unpriced, even for a model the table knows.
+	if u := codexProviderOf(t, `{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"cwd":"/x","model_provider":"ollama"}}`); u.Provider != "ollama" || u.HasCost {
+		t.Errorf("unknown provider usage = %+v", u)
+	}
+	// A fork's later session_meta (copied history) keeps the first provider.
+	u := codexProviderOf(t,
+		`{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"cwd":"/x","model_provider":"openrouter"}}`,
+		`{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"cwd":"/x","model_provider":"openai"}}`)
+	if u.Provider != "openrouter" || u.HasCost {
+		t.Errorf("forked provider usage = %+v (gpt-5.4 is not in the OpenRouter fixture)", u)
+	}
+}
+
+// A session parsed before the catalogue arrived is priced once it does,
+// without the rollout changing.
+func TestCodexOpenRouterRepricedWhenCatalogueLoads(t *testing.T) {
+	root := t.TempDir()
+	writeOpenRouterRollout(t, root, "")
+	cs := store.NewCodexStore(root)
+	cs.OpenRouter = &store.OpenRouterCatalogue{}
+	sessions, _ := cs.ListSessions(context.Background())
+	if s := sessions[0]; s.HasCost || s.Usage[0].Provider != "openrouter" {
+		t.Fatalf("priced without a catalogue: %+v", s)
+	}
+	if err := cs.OpenRouter.LoadFile(openrouterFixture); err != nil {
+		t.Fatal(err)
+	}
+	sessions, _ = cs.ListSessions(context.Background())
+	if s := sessions[0]; !s.HasCost || !near(s.Cost, openrouterFixtureCost) {
+		t.Fatalf("not re-priced: %+v", s)
+	}
+}

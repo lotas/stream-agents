@@ -60,11 +60,16 @@ func estimateModelCost(model string, usage TokenUsage) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
+	return costFromPrice(price, usage), true
+}
+
+// costFromPrice prices usage in USD at price (USD per million tokens).
+func costFromPrice(price modelPrice, usage TokenUsage) float64 {
 	cost := float64(usage.InputTokens)*price.Input +
 		float64(usage.CacheReadTokens)*price.CacheRead +
 		float64(usage.CacheCreationTokens)*price.CacheWrite +
 		float64(usage.OutputTokens)*price.Output
-	return cost / 1_000_000, true
+	return cost / 1_000_000
 }
 
 func lookupModelPrice(model string) (modelPrice, bool) {

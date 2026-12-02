@@ -59,9 +59,17 @@ Daily aggregates for the last `N` local calendar days including today, oldest fi
 ```
 
 - `date`: local calendar day (`YYYY-MM-DD`) in `timezone`; `utc_offset` is the offset at `generated_at`.
-- `agent`: `claude`, `codex` or `opencode`. `provider` is empty for agents that don't record one (Claude, Codex). `model` is empty when unknown.
-- Tokens are raw token counts. `cost` is an estimate in USD at standard API prices (OpenCode's own stored cost when present). `billed` = `cost` × the agent's entry in `cost_multipliers` (unlisted agents are 1). Costs are rounded to 6 decimals.
-- `cost_partial: true` means some tokens used a model with no known price, so `cost` is too low.
+- `agent`: `claude`, `codex` or `opencode`. `provider`: `anthropic` for Claude; for Codex the rollout's `session_meta.model_provider` (`openai` when absent, e.g. `openrouter` for Codex run through OpenRouter); for OpenCode its own provider id; empty when unknown. `model` is the provider's model id (OpenRouter ids look like `amazon/ergo-1.0` or `deepseek/deepseek-v3.2:nitro`); empty when unknown.
+- Tokens are raw token counts. `cost` is an estimate in USD (see Pricing below). Costs are rounded to 6 decimals.
+- `billed` = `cost` × the agent's entry in `cost_multipliers` (unlisted agents are 1), but only for usage on the agent's own plan provider: `codex` → `openai`, `claude` → `anthropic`. Usage on any other provider (e.g. Codex on `openrouter`, which bills the API key per token) has `billed` = `cost`. OpenCode applies its multiplier, if any, to all its usage.
+- `cost_partial: true` means some tokens used a model with no known price (or an unknown provider), so `cost` is too low.
+
+Pricing:
+
+- `openai` and `anthropic` models: a built-in table of standard API prices.
+- `openrouter` models: OpenRouter's public catalogue (`GET https://openrouter.ai/api/v1/models`, no API key; the server never reads or sends one), cached on disk at `<user cache dir>/stream-agents/openrouter-models.json` and refreshed every 24 h. When a fetch fails the last good copy is used; with no copy at all, OpenRouter usage is unpriced (`cost_partial: true`) until the first fetch succeeds, after which it is priced without restarting. Prices used: `prompt` (input), `completion` (output; reasoning tokens are billed as output), `input_cache_read` and `input_cache_write` (each falls back to `prompt` when absent or `"0"`). Per-request, web-search and image fees are ignored. A model id not in the catalogue is retried without its `:variant` suffix (`x/y:nitro` → `x/y`); a model still not found gives `cost_partial: true`. `-openrouter-models off` (env `STREAM_AGENTS_OPENROUTER_MODELS`) stops fetching but still uses a cached copy.
+- OpenCode: its own stored cost when present.
+- Other Codex providers are unpriced (`cost_partial: true`).
 - `sessions`: sessions started that day that used this model. A session counts towards the local day it **started**, even if it ran past midnight.
 
 ### GET /api/v1/sessions
@@ -131,7 +139,7 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
 
 ```json
 {
-  "generated_at": "2026-11-24T12:03:13Z",
+  "generated_at": "2026-12-02T12:40:13Z",
   "currency": "USD",
   "cost_multipliers": { "codex": 1.75 },
   "sessions": [
@@ -155,16 +163,36 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
       "billed": 1.952884,
       "cost_partial": false,
       "subagents": 0
+    },
+    {
+      "agent": "codex",
+      "id": "01a236a3-6b3f-79a3-bc98-960670e104cf",
+      "cwd": "/Users/yarik/dev/devtainer",
+      "title": "plan T-207",
+      "started": "2026-12-02T12:03:29Z",
+      "last_activity": "2026-12-02T12:09:41Z",
+      "models": [
+        { "provider": "openrouter", "model": "amazon/ergo-1.0", "input_tokens": 157308, "output_tokens": 19113, "cache_read_tokens": 671232, "cache_write_tokens": 0, "cost": 0.234784, "billed": 0.234784, "cost_partial": false }
+      ],
+      "input_tokens": 157308,
+      "output_tokens": 19113,
+      "cache_read_tokens": 671232,
+      "cache_write_tokens": 0,
+      "cost": 0.234784,
+      "billed": 0.234784,
+      "cost_partial": false,
+      "subagents": 0
     }
   ],
-  "totals": { "cost": 1.115933, "billed": 1.952884, "cost_partial": false }
+  "totals": { "cost": 1.350717, "billed": 2.187668, "cost_partial": false }
 }
 ```
 
 - Subagents are rolled into their parent's row, tokens and cost, and get no row of their own: Claude Task/Agent subagents (`<session>/subagents/agent-*.jsonl`, and old-layout top-level `agent-*.jsonl` sidechain files via their `sessionId`), Codex `thread_spawn` subagents (via `parent_thread_id`), OpenCode child sessions (`parent_id`), nested ones included. A child counts towards its parent whatever its own directory or start time. `subagents` is the number of child sessions folded in (Claude `subagents/` files are already part of the parent and not counted). Subagents that don't name a parent (Codex `guardian`/review runs) and program-driven runs (`claude -p`, `codex exec`) are rows of their own.
 - Pricing, `cost_multipliers`, `billed` and `cost_partial` are exactly those of `/api/v1/usage`; `cwd=/&days=N` totals match its sum over the same days. `models` merge a model's usage across the session and its subagents, most expensive first; they add up to the session's tokens, `cost` and `billed`, and sessions add up to `totals` (all rounded to 6 decimals). A session's `cost_partial` is true if any model's is; so is `totals.cost_partial`.
 - `cwd`: the session's working directory (for sessions run in a devtainer, the host project path they were mounted at). `title`: as in `/api/v1/sessions`. `started`: first record, RFC 3339 UTC (`""` if unknown). `last_activity`: newest record or file write of the session or any of its subagents.
-- Order: newest `started` first.
+- Order: newest `started` first (the example is abridged).
+- `provider`: as in `/api/v1/usage`. Codex sessions run through OpenRouter report `openrouter`, are priced from the OpenRouter catalogue and have `billed` = `cost` (no `codex` multiplier); see Pricing under `/api/v1/usage`.
 - Errors are JSON, `{"error": "..."}`: `400` for a missing or relative `cwd` without `ids`, a bad `days` (not a positive integer) or an `ids` list with no entries; `500` if transcripts can't be listed.
 - Cost: answers come from the in-memory index (only changed transcripts are re-read), ~15–30 ms for a 400-day window over every project once warm.
 
@@ -272,8 +300,9 @@ Plain-text bodies, except `/api/v1/session-costs`, which answers `{"error": "...
 ## Gotchas
 
 - Claude subagent transcripts (`<session>/subagents/agent-*.jsonl`) count as part of their parent session everywhere: `/api/v1/usage`, `/api/v1/session-costs`, `/api/summary.json`, the HTML pages and the `stats` CLI.
-- Costs are estimates from token counts and a small price table; they ignore historical price changes and fast/batch/regional/long-context modifiers. Unknown models have no cost. Usage that never reaches local transcripts (Codex memories, cloud tasks) is missing.
-- `billed` defaults to a 1.75× multiplier for Codex only. Override with `-cost-multiplier codex=1,claude=1.2` or `STREAM_AGENTS_COST_MULTIPLIER`; listed agents replace the defaults.
+- Costs are estimates from token counts and a small price table (OpenRouter: its public catalogue, refreshed daily); they ignore historical price changes and fast/batch/regional/long-context modifiers. Unknown models have no cost. Usage that never reaches local transcripts (Codex memories, cloud tasks) is missing.
+- `billed` defaults to a 1.75× multiplier for Codex only, and only for Codex usage on `openai`; Codex on another provider (e.g. `openrouter`) bills at cost. Override with `-cost-multiplier codex=1,claude=1.2` or `STREAM_AGENTS_COST_MULTIPLIER`; listed agents replace the defaults.
+- The server makes one outbound request: a daily `GET https://openrouter.ai/api/v1/models` (no key, User-Agent `stream-agents`) for OpenRouter prices. Turn it off with `-openrouter-models off`.
 - Days are computed in the server's time zone (`TZ` overrides it). `/api/v1/usage`, `/api/summary.json` and the `stats` CLI use local days; the HTML `/stats` page uses UTC days, so its numbers can differ near midnight.
 - `/api/v1/usage` matches `stream-agents stats -group day -breakdown` for the same days.
 - Each machine only sees its own transcripts: poll every machine and sum.

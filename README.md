@@ -93,8 +93,17 @@ Every cost is also shown as **Billed (est.)**: the estimate scaled by a
 per-agent multiplier for plans that charge more than API prices. Codex defaults
 to `1.75`. Override with `-cost-multiplier codex=1,claude=1.2` or
 `STREAM_AGENTS_COST_MULTIPLIER`; listed agents replace the defaults, others bill
-at API prices. Usage that never reaches local transcripts (e.g. Codex memories,
-cloud tasks) is not included.
+at API prices. A multiplier applies only to usage on the agent's own plan
+provider (Codex → OpenAI, Claude → Anthropic): Codex sessions run through
+another provider, such as OpenRouter, bill at cost. Usage that never reaches
+local transcripts (e.g. Codex memories, cloud tasks) is not included.
+
+Codex sessions on OpenRouter (`model_provider = "openrouter"`) are priced from
+OpenRouter's public model catalogue (`https://openrouter.ai/api/v1/models`, no
+API key), fetched once a day and cached in
+`<user cache dir>/stream-agents/openrouter-models.json`; the last good copy is
+used offline. `-openrouter-models off` (or
+`STREAM_AGENTS_OPENROUTER_MODELS=off`) stops the fetch; another URL replaces it.
 
 The app only reads local transcript storage. See [Network API](#network-api)
 before listening on anything but localhost.
@@ -125,7 +134,7 @@ spend from several machines:
     {
       "date": "2026-10-15",
       "by": [
-        { "agent": "claude", "provider": "", "model": "claude-opus-5-5",
+        { "agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5",
           "input_tokens": 1200, "output_tokens": 800,
           "cache_read_tokens": 50000, "cache_write_tokens": 3000,
           "cost": 1.23, "billed": 1.23, "cost_partial": false, "sessions": 2 }
@@ -139,8 +148,9 @@ spend from several machines:
   day they started, as in `stats` and the menu bar. (The HTML Stats page
   groups by UTC day, so its daily rows can differ near midnight.)
 - `cost` is the API-price estimate and `billed` is `cost` times the agent's
-  cost multiplier (see above); `cost_partial` means some tokens had no known
-  price. `provider` is empty for agents that don't record one (Claude, Codex).
+  cost multiplier for its plan provider (see above); `cost_partial` means some
+  tokens had no known price. `provider` is `anthropic` for Claude, the
+  rollout's `model_provider` for Codex (`openai`, `openrouter`, …).
 - Numbers match `stats -group day -breakdown` for the same days.
 - Requests reuse the in-memory session index: only transcripts that changed
   since the last request are re-read.

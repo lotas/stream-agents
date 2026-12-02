@@ -73,7 +73,7 @@ func runStats(args []string) {
 		fail("-from must not be after -to")
 	}
 
-	idx := newIndex()
+	idx := newIndex(false)
 	opts.CostMultipliers = idx.CostMultipliers
 	sessions, err := idx.ListAll(context.Background(), "", "")
 	if err != nil {

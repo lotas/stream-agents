@@ -52,7 +52,17 @@ type ModelUsage struct {
 	Tokens  bool // usage carried token counts
 	HasCost bool
 	Cost    float64
-	Billed  float64 // Cost scaled by the agent's cost multiplier; set by Index.ListAll
+	Billed  float64 // Cost scaled by Index.UsageMultiplier(agent, Provider); set by Index.ListAll
+}
+
+// hasProvider reports whether any of the session's usage ran on provider.
+func (s *Session) hasProvider(provider string) bool {
+	for _, u := range s.Usage {
+		if u.Provider == provider {
+			return true
+		}
+	}
+	return false
 }
 
 // addUsage accumulates usage for provider/model into the session's per-model

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -50,6 +51,18 @@ func (idx *Index) CostMultiplier(agent string) float64 {
 		return m
 	}
 	return 1
+}
+
+// UsageMultiplier returns the billed-to-API cost ratio for usage that agent
+// ran on provider. An agent's multiplier models its subscription plan, so it
+// applies only to the plan's own provider (PlanProviders); usage on another
+// provider, such as Codex through OpenRouter, bills at cost. Agents without a
+// plan provider apply their multiplier to everything.
+func (idx *Index) UsageMultiplier(agent, provider string) float64 {
+	if plan, ok := PlanProviders[agent]; ok && provider != "" && provider != plan {
+		return 1
+	}
+	return idx.CostMultiplier(agent)
 }
 
 // ListAll refreshes all stores and returns a combined, sorted session list.
@@ -108,10 +121,19 @@ func (idx *Index) derive(into map[string]derivedSession, sess Session) Session {
 		sess.ActiveDuration = IntervalDuration(sess.Activity)
 	}
 	// Copy Usage so billing never writes into the store's cached session.
-	sess.Billed = sess.Cost * m
+	// Each usage bills at its provider's multiplier; cost not attributed to
+	// any usage bills at the agent's.
 	sess.Usage = append([]ModelUsage(nil), sess.Usage...)
+	unattributed := sess.Cost
+	sess.Billed = 0
 	for i := range sess.Usage {
-		sess.Usage[i].Billed = sess.Usage[i].Cost * m
+		u := &sess.Usage[i]
+		u.Billed = u.Cost * idx.UsageMultiplier(sess.Agent, u.Provider)
+		sess.Billed += u.Billed
+		unattributed -= u.Cost
+	}
+	if math.Abs(unattributed) > 1e-12 {
+		sess.Billed += unattributed * m
 	}
 	d.sess = sess
 	into[key] = d

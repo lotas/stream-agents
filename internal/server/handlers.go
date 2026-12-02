@@ -606,11 +606,13 @@ func (h *handlers) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items, turns, toolNames, stats := buildViewItems(msgs)
+	// The index bills each usage at its provider's multiplier.
+	stats.Billed = stats.Cost * h.idx.CostMultiplier(agent)
 	if sess.HasCost {
 		stats.HasCost = true
 		stats.Cost = sess.Cost
+		stats.Billed = sess.Billed
 	}
-	stats.Billed = stats.Cost * h.idx.CostMultiplier(agent)
 
 	var streamOffset int64
 	if fpath != "" && time.Since(sess.Modified) < 10*time.Minute {

@@ -34,7 +34,7 @@ type SessionCost struct {
 	CacheReadTokens  int         `json:"cache_read_tokens"`
 	CacheWriteTokens int         `json:"cache_write_tokens"`
 	Cost             float64     `json:"cost"`         // estimate at standard API prices
-	Billed           float64     `json:"billed"`       // cost × the agent's cost multiplier
+	Billed           float64     `json:"billed"`       // cost × the agent's multiplier, for its plan provider only
 	CostPartial      bool        `json:"cost_partial"` // some tokens had no known price
 	Subagents        int         `json:"subagents"`    // child sessions folded into this row
 }

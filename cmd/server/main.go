@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -45,7 +46,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	idx := newIndex()
+	idx := newIndex(true)
 	idx.IdleCutoff = *idleCutoff
 	idx.SetHookStateDir(*stateDir)
 	host, _ := os.Hostname()
@@ -167,8 +168,10 @@ func buildVersion() string {
 }
 
 // storeFlags registers the transcript location flags on fs and returns a
-// constructor for an index over them, to call after parsing.
-func storeFlags(fs *flag.FlagSet) func() *store.Index {
+// constructor for an index over them, to call after parsing. With live set
+// the OpenRouter catalogue refreshes in the background for as long as the
+// process runs; otherwise a stale catalogue is refreshed once, synchronously.
+func storeFlags(fs *flag.FlagSet) func(live bool) *store.Index {
 	home, _ := os.UserHomeDir()
 	dataHome := os.Getenv("XDG_DATA_HOME")
 	if dataHome == "" {
@@ -180,20 +183,47 @@ func storeFlags(fs *flag.FlagSet) func() *store.Index {
 	opencodeDir := fs.String("opencode-dir", filepath.Join(dataHome, "opencode"), "OpenCode data directory (containing opencode.db)")
 	costMultiplier := fs.String("cost-multiplier", os.Getenv("STREAM_AGENTS_COST_MULTIPLIER"),
 		"billed-to-API cost ratios as agent=factor,... overriding the defaults ("+store.FormatCostMultipliers(store.DefaultCostMultipliers)+"); env STREAM_AGENTS_COST_MULTIPLIER")
-	return func() *store.Index {
+	openrouterModels := fs.String("openrouter-models", envOr("STREAM_AGENTS_OPENROUTER_MODELS", store.DefaultOpenRouterModelsURL),
+		"OpenRouter model catalogue URL for pricing Codex sessions on OpenRouter, fetched daily without a key; \"off\" uses only the cached copy; env STREAM_AGENTS_OPENROUTER_MODELS")
+	return func(live bool) *store.Index {
 		multipliers, err := store.ParseCostMultipliers(*costMultiplier)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+		catalogue := &store.OpenRouterCatalogue{}
+		url := *openrouterModels
+		if url == "off" {
+			url = ""
+		}
+		cachePath := ""
+		if dir, err := os.UserCacheDir(); err == nil {
+			cachePath = filepath.Join(dir, "stream-agents", "openrouter-models.json")
+		}
+		if live {
+			go catalogue.Run(context.Background(), url, cachePath, 24*time.Hour)
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			catalogue.Ensure(ctx, url, cachePath, 24*time.Hour)
+			cancel()
+		}
+		codex := store.NewCodexStore(*codexDir)
+		codex.OpenRouter = catalogue
 		idx := store.NewIndex(
 			store.NewClaudeStore(*claudeDir, *claudeConfigDir),
-			store.NewCodexStore(*codexDir),
+			codex,
 			store.NewOpenCodeStore(*opencodeDir),
 		)
 		idx.CostMultipliers = multipliers
 		return idx
 	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
 
 // browseHost turns a listen address into one a browser can open, mapping

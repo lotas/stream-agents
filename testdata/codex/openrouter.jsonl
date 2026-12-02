@@ -1,0 +1,6 @@
+{"timestamp":"2026-12-02T12:03:29.000Z","type":"session_meta","payload":{"id":"01a236a3-0000-7000-8000-000000000001","cwd":"/x/devtainer","originator":"codex_exec","cli_version":"0.173.0","source":"exec","model_provider":"openrouter"}}
+{"timestamp":"2026-12-02T12:03:30.000Z","type":"turn_context","payload":{"cwd":"/x/devtainer","model":"google/gemini-4-neon"}}
+{"timestamp":"2026-12-02T12:03:31.000Z","type":"event_msg","payload":{"type":"user_message","message":"plan the card"}}
+{"timestamp":"2026-12-02T12:03:40.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10000,"cached_input_tokens":4000,"cache_write_input_tokens":2000,"output_tokens":500,"reasoning_output_tokens":200,"total_tokens":10500}}}}
+{"timestamp":"2026-12-02T12:03:50.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":30000,"cached_input_tokens":20000,"cache_write_input_tokens":3000,"output_tokens":1500,"reasoning_output_tokens":700,"total_tokens":31500}}}}
+{"timestamp":"2026-12-02T12:03:51.000Z","type":"event_msg","payload":{"type":"agent_message","message":"done"}}

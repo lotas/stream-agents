@@ -12,6 +12,10 @@ import (
 // actually bills.
 var DefaultCostMultipliers = map[string]float64{"codex": 1.75}
 
+// PlanProviders names the provider each agent's plan bills through. An
+// agent's cost multiplier applies only to usage on its plan provider.
+var PlanProviders = map[string]string{"claude": "anthropic", "codex": "openai"}
+
 // ParseCostMultipliers parses "agent=factor,agent=factor" (e.g. "codex=1.75")
 // and returns the defaults overridden by the parsed values.
 func ParseCostMultipliers(s string) (map[string]float64, error) {

@@ -16,40 +16,53 @@ type codexEntry struct {
 	path    string
 	mtime   time.Time
 	session Session
+	// needsCatalogue marks a session with OpenRouter usage, priced against
+	// catalogue version catalogue; it is re-parsed when the catalogue changes.
+	needsCatalogue bool
+	catalogue      uint64
 }
 
+// codexTokenUsage follows OpenAI's convention, which OpenRouter rollouts keep
+// too (total_tokens = input_tokens + output_tokens): input_tokens includes
+// cached reads and cache writes, and output_tokens includes reasoning, so
+// reasoning is billed as output.
 type codexTokenUsage struct {
-	Input     int `json:"input_tokens"`
-	Output    int `json:"output_tokens"`
-	Cached    int `json:"cached_input_tokens"`
-	Reasoning int `json:"reasoning_output_tokens"`
+	Input      int `json:"input_tokens"`
+	Output     int `json:"output_tokens"`
+	Cached     int `json:"cached_input_tokens"`
+	CacheWrite int `json:"cache_write_input_tokens"`
+	Reasoning  int `json:"reasoning_output_tokens"`
 }
 
 func (u codexTokenUsage) tokenUsage() TokenUsage {
-	input := u.Input - u.Cached
+	input := u.Input - u.Cached - u.CacheWrite
 	if input < 0 {
 		input = 0
 	}
-	return TokenUsage{InputTokens: input, OutputTokens: u.Output, CacheReadTokens: u.Cached}
+	return TokenUsage{InputTokens: input, OutputTokens: u.Output, CacheReadTokens: u.Cached, CacheCreationTokens: u.CacheWrite}
 }
 
 func (u codexTokenUsage) delta(previous codexTokenUsage) codexTokenUsage {
-	if u.Input < previous.Input || u.Output < previous.Output || u.Cached < previous.Cached {
+	if u.Input < previous.Input || u.Output < previous.Output || u.Cached < previous.Cached || u.CacheWrite < previous.CacheWrite {
 		return u
 	}
 	return codexTokenUsage{
-		Input:     u.Input - previous.Input,
-		Output:    u.Output - previous.Output,
-		Cached:    u.Cached - previous.Cached,
-		Reasoning: u.Reasoning - previous.Reasoning,
+		Input:      u.Input - previous.Input,
+		Output:     u.Output - previous.Output,
+		Cached:     u.Cached - previous.Cached,
+		CacheWrite: u.CacheWrite - previous.CacheWrite,
+		Reasoning:  u.Reasoning - previous.Reasoning,
 	}
 }
 
 // CodexStore scans ~/.codex/sessions/YYYY/MM/DD/ and serves Codex transcripts.
 type CodexStore struct {
-	root  string
-	mu    sync.Mutex
-	index map[string]codexEntry
+	root string
+	// OpenRouter prices sessions whose model_provider is "openrouter"; nil
+	// leaves them unpriced.
+	OpenRouter *OpenRouterCatalogue
+	mu         sync.Mutex
+	index      map[string]codexEntry
 }
 
 func NewCodexStore(root string) *CodexStore {
@@ -77,12 +90,15 @@ func (s *CodexStore) ListSessions(ctx context.Context) ([]Session, error) {
 			return nil
 		}
 
-		if existing, ok := s.index[id]; ok && !mtime.After(existing.mtime) {
+		version := s.OpenRouter.Version()
+		if existing, ok := s.index[id]; ok && !mtime.After(existing.mtime) &&
+			(!existing.needsCatalogue || existing.catalogue == version) {
 			return nil
 		}
 
-		sess := parseCodexSessionMeta(path, id, mtime)
-		s.index[id] = codexEntry{path: path, mtime: mtime, session: sess}
+		sess := parseCodexSession(path, id, mtime, s.OpenRouter)
+		s.index[id] = codexEntry{path: path, mtime: mtime, session: sess,
+			needsCatalogue: sess.hasProvider("openrouter"), catalogue: version}
 		return nil
 	})
 	if os.IsNotExist(err) {
@@ -131,7 +147,24 @@ func codexIDFromPath(path string) string {
 	return base
 }
 
-func parseCodexSessionMeta(fpath, id string, mtime time.Time) Session {
+// codexUsageCost prices usage of model on provider. OpenAI models come from
+// the built-in table, OpenRouter models from the catalogue; other providers
+// are unpriced.
+func codexUsageCost(provider, model string, usage TokenUsage, openrouter *OpenRouterCatalogue) (float64, bool) {
+	switch provider {
+	case "openai":
+		return estimateModelCost(model, usage)
+	case "openrouter":
+		price, ok := openrouter.Price(model)
+		if !ok {
+			return 0, false
+		}
+		return costFromPrice(price, usage), true
+	}
+	return 0, false
+}
+
+func parseCodexSession(fpath, id string, mtime time.Time, openrouter *OpenRouterCatalogue) Session {
 	sess := Session{
 		Agent:    "codex",
 		ID:       id,
@@ -149,6 +182,7 @@ func parseCodexSessionMeta(fpath, id string, mtime time.Time) Session {
 	count := 0
 	var firstTime, lastTime time.Time
 	var currentModel string
+	provider := "openai"
 	var models []string
 	modelSeen := make(map[string]bool)
 	var previousUsage codexTokenUsage
@@ -189,14 +223,15 @@ func parseCodexSessionMeta(fpath, id string, mtime time.Time) Session {
 				sess.InputTokens = total.InputTokens
 				sess.OutputTokens = total.OutputTokens
 				sess.CacheReadTokens = total.CacheReadTokens
+				sess.CacheCreationTokens = total.CacheCreationTokens
 				delta := u.delta(previousUsage).tokenUsage()
 				var costPtr *float64
-				if cost, ok := estimateModelCost(currentModel, delta); ok {
+				if cost, ok := codexUsageCost(provider, currentModel, delta, openrouter); ok {
 					sess.HasCost = true
 					sess.Cost += cost
 					costPtr = &cost
 				}
-				sess.addUsage("openai", currentModel, &delta, costPtr)
+				sess.addUsage(provider, currentModel, &delta, costPtr)
 				previousUsage = *u
 			}
 		}
@@ -214,9 +249,10 @@ func parseCodexSessionMeta(fpath, id string, mtime time.Time) Session {
 		}
 		if line.Type == "session_meta" {
 			var meta struct {
-				CWD        string          `json:"cwd"`
-				Originator string          `json:"originator"`
-				Source     json.RawMessage `json:"source"`
+				CWD           string          `json:"cwd"`
+				Originator    string          `json:"originator"`
+				Source        json.RawMessage `json:"source"`
+				ModelProvider string          `json:"model_provider"`
 			}
 			json.Unmarshal(line.Payload, &meta)
 			sess.Project = meta.CWD
@@ -225,6 +261,9 @@ func parseCodexSessionMeta(fpath, id string, mtime time.Time) Session {
 				// Later session_meta records come from history a fork copied.
 				metaSeen = true
 				sess.Parent = codexParent(meta.Source)
+				if meta.ModelProvider != "" {
+					provider = meta.ModelProvider
+				}
 			}
 		}
 		if sess.Title == "" {
