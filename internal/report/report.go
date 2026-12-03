@@ -148,7 +148,7 @@ func Build(sessions []store.Session, opts Options, loc *time.Location) *Report {
 	}
 	periods, agents, providers, models := map[string]*Row{}, map[string]*Row{}, map[string]*Row{}, map[string]*Row{}
 	for _, s := range sessions {
-		if opts.Agent != "" && s.Agent != opts.Agent || opts.Project != "" && s.Project != opts.Project {
+		if opts.Agent != "" && s.Agent != opts.Agent || opts.Project != "" && !s.InProject(opts.Project) {
 			continue
 		}
 		date := s.Started

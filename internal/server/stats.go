@@ -60,7 +60,7 @@ func (row *statsRow) addPart(s store.Session, input, output, cacheRead, cacheWri
 	}
 	row.agents[s.Agent] = true
 	if s.Project != "" {
-		row.projects[s.Project] = true
+		row.projects[s.ProjectRoot()] = true
 	}
 	row.Agents, row.Projects = len(row.agents), len(row.projects)
 	row.Input += input
@@ -118,7 +118,7 @@ func (row *statsRow) add(s store.Session) {
 	row.Sessions++
 	row.agents[s.Agent] = true
 	if s.Project != "" {
-		row.projects[s.Project] = true
+		row.projects[s.ProjectRoot()] = true
 	}
 	row.Agents, row.Projects = len(row.agents), len(row.projects)
 	row.Records += s.MessageCount
@@ -276,9 +276,9 @@ func (h *handlers) handleStats(w http.ResponseWriter, r *http.Request) {
 	var filtered, matching []store.Session
 	for _, s := range sessions {
 		if s.Project != "" {
-			projects[s.Project] = true
+			projects[s.ProjectRoot()] = true
 		}
-		if d.AgentFilter != "" && s.Agent != d.AgentFilter || d.ProjectFilter != "" && s.Project != d.ProjectFilter {
+		if d.AgentFilter != "" && s.Agent != d.AgentFilter || d.ProjectFilter != "" && !s.InProject(d.ProjectFilter) {
 			continue
 		}
 		matching = append(matching, s)

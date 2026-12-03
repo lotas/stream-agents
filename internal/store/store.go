@@ -6,10 +6,28 @@ import (
 	"time"
 )
 
+// ProjectRoot returns the repo the session belongs to: Root, or Project for
+// sessions that didn't come through an Index.
+func (s Session) ProjectRoot() string {
+	if s.Root != "" {
+		return s.Root
+	}
+	return s.Project
+}
+
+// InProject reports whether the session belongs to project: its repo root
+// or, so worktree links keep working, its raw working directory.
+func (s Session) InProject(project string) bool {
+	return s.ProjectRoot() == project || s.Project == project
+}
+
 type Session struct {
-	Agent               string
-	ID                  string
-	Project             string
+	Agent   string
+	ID      string
+	Project string
+	// Root is Project folded to its main repo for git worktrees (see
+	// RepoRoot); set by Index. Use ProjectRoot to read it.
+	Root                string
 	Title               string
 	Model               string
 	Started             time.Time

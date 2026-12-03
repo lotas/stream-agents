@@ -177,3 +177,35 @@ func TestStatsByModel(t *testing.T) {
 		t.Fatalf("total: %+v", total)
 	}
 }
+
+func TestStatsFoldsWorktrees(t *testing.T) {
+	day := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	sessions := []store.Session{
+		{Agent: "claude", ID: "a", Project: "/r", Started: day},
+		{Agent: "claude", ID: "b", Project: "/r/.devtainer/board/worktrees/T-1", Started: day},
+		{Agent: "codex", ID: "c", Project: "/r/.claude/worktrees/x/sub", Started: day},
+	}
+	mux := NewMux(store.NewIndex(statsStore{sessions}), Options{})
+	get := func(q string) string {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, localRequest("GET", "/stats"+q))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", q, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	body := get("")
+	if strings.Count(body, `<option value="/r"`) != 1 || strings.Contains(body, `<option value="/r/.devtainer`) || strings.Contains(body, `<option value="/r/.claude`) {
+		t.Errorf("dropdown should list /r once and no worktrees:\n%s", body)
+	}
+	idx := store.NewIndex(statsStore{sessions})
+	all, _ := idx.ListAll(context.Background(), "", "")
+	total, _, _ := aggregateStats(all, "month")
+	if total.Projects != 1 || total.Sessions != 3 {
+		t.Errorf("total: %d projects, %d sessions; want 1, 3", total.Projects, total.Sessions)
+	}
+	repoBody, wtBody := get("?project=/r"), get("?project=/r/.devtainer/board/worktrees/T-1")
+	if strings.Contains(repoBody, "No sessions match") || strings.Contains(wtBody, "No sessions match") {
+		t.Errorf("project filters dropped sessions")
+	}
+}

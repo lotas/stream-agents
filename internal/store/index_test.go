@@ -131,3 +131,57 @@ func TestIndexListAllRecomputesOnChange(t *testing.T) {
 		t.Errorf("ActiveDuration = %v after shrinking the idle cutoff, want 0", got)
 	}
 }
+
+type worktreeStore struct{ sessions []store.Session }
+
+func (s worktreeStore) Agent() string { return "claude" }
+func (s worktreeStore) ListSessions(context.Context) ([]store.Session, error) {
+	return s.sessions, nil
+}
+func (s worktreeStore) LoadSession(context.Context, string) ([]store.Message, error) {
+	return nil, nil
+}
+func (s worktreeStore) FilePath(string) string { return "" }
+
+func TestIndexFoldsWorktrees(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	os.MkdirAll(filepath.Join(repo, ".git", "worktrees", "wt"), 0o755)
+	wt := filepath.Join(tmp, "wt")
+	os.MkdirAll(wt, 0o755)
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(repo, ".git", "worktrees", "wt")), 0o644)
+	deleted := filepath.Join(repo, ".devtainer", "board", "worktrees", "T-9", "sub")
+	other := filepath.Join(tmp, "other")
+	idx := store.NewIndex(worktreeStore{[]store.Session{
+		{Agent: "claude", ID: "main", Project: repo},
+		{Agent: "claude", ID: "wt", Project: wt},
+		{Agent: "claude", ID: "deleted", Project: deleted},
+		{Agent: "claude", ID: "other", Project: other},
+	}})
+	if got := idx.Projects(); len(got) != 2 || got[0] != other || got[1] != repo {
+		t.Fatalf("Projects() = %v, want [%s %s]", got, other, repo)
+	}
+	ids := func(project string) map[string]bool {
+		sessions, err := idx.ListAll(context.Background(), "", project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, s := range sessions {
+			out[s.ID] = true
+		}
+		return out
+	}
+	if got := ids(repo); len(got) != 3 || !got["main"] || !got["wt"] || !got["deleted"] {
+		t.Errorf("repo filter = %v", got)
+	}
+	if got := ids(wt); len(got) != 1 || !got["wt"] {
+		t.Errorf("worktree filter = %v", got)
+	}
+	all, _ := idx.ListAll(context.Background(), "", "")
+	for _, s := range all {
+		if s.ID == "wt" && (s.Project != wt || s.Root != repo) {
+			t.Errorf("wt session: Project %q Root %q", s.Project, s.Root)
+		}
+	}
+}

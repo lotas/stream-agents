@@ -23,6 +23,8 @@ type Index struct {
 	// derived caches each session with its activity and billing filled in,
 	// keyed by agent and ID, so unchanged sessions skip the recomputation.
 	derived map[string]derivedSession
+
+	roots repoRoots // RepoRoot per working directory; own lock
 }
 
 // derivedSession is a prepared session and the inputs it was derived from.
@@ -89,7 +91,7 @@ func (idx *Index) ListAll(ctx context.Context, agentFilter, projectFilter string
 		}
 		for _, sess := range sessions {
 			sess = idx.derive(derived, sess)
-			if projectFilter != "" && sess.Project != projectFilter {
+			if projectFilter != "" && !sess.InProject(projectFilter) {
 				continue
 			}
 			all = append(all, sess)
@@ -112,6 +114,7 @@ func (idx *Index) derive(into map[string]derivedSession, sess Session) Session {
 		into[key] = d
 		return d.sess
 	}
+	sess.Root = idx.roots.get(sess.Project)
 	d := derivedSession{
 		modified: sess.Modified, times: len(sess.ActivityTimes), messages: sess.MessageCount,
 		cost: sess.Cost, tokens: sessionTokens(sess), cutoff: idx.IdleCutoff, multiplier: m,
@@ -164,14 +167,15 @@ func (idx *Index) FilePath(agent, id string) string {
 	return ""
 }
 
-// Projects returns the deduplicated, sorted list of known project paths.
+// Projects returns the deduplicated, sorted list of known projects, with git
+// worktrees folded into their main repo (RepoRoot).
 func (idx *Index) Projects() []string {
 	seen := make(map[string]struct{})
 	for _, s := range idx.stores {
 		sessions, _ := s.ListSessions(context.Background())
 		for _, sess := range sessions {
 			if sess.Project != "" {
-				seen[sess.Project] = struct{}{}
+				seen[idx.roots.get(sess.Project)] = struct{}{}
 			}
 		}
 	}
