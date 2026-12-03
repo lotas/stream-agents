@@ -279,7 +279,8 @@ Recently active sessions for the "Active" panel, as a JSON array (`[]` when none
 - `GET /` — session list by project and modified time. Query: `agent`, `project`, `date`.
 - `GET /session/{agent}/{id}` — one transcript rendered as HTML (`agent` is `claude`, `codex` or `opencode`).
 - `GET /search?q=...&agent=...` — full-text search over transcripts.
-- `GET /stats` — filterable year/month/day summaries, agent breakdown and activity heatmaps (groups by **UTC** day, unlike the API).
+- `GET /stats` — HTML page: filterable year/month/day/model summaries (`group=year|month|day|model`, default `month`; also `agent`, `project`, `from`, `to` as `YYYY-MM-DD`), agent breakdown and activity heatmaps (groups by **UTC** day, unlike the API). Unknown `group` → 400 `invalid grouping`.
+  - `group=model`: one row per `provider/model` (from each session's per-model usage), sorted by estimated cost, with sessions, tokens, estimated cost and billed. A session counts once in every model it used, so Sessions can sum to more than the total. Cost, billed and tokens no model entry carries go to an `(unattributed)` row, so the model rows always sum to the Total card. Records, chat duration and active time are per session and shown as `—` in model rows.
 - `GET /assets/...` — static CSS/JS.
 
 ### Server-sent events

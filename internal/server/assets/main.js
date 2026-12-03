@@ -13,6 +13,21 @@ document.addEventListener('DOMContentLoaded', () => {
     el.setAttribute('aria-label', el.title);
   });
 
+  // ── Stats page: filters apply as soon as they change ──────────────────
+  document.querySelectorAll('form[data-auto-submit]').forEach(form => {
+    const from = form.elements.from, to = form.elements.to;
+    const syncBounds = () => {
+      if (from && to) { to.min = from.value; from.max = to.value; }
+    };
+    syncBounds();
+    form.addEventListener('change', () => {
+      syncBounds();
+      // A half-typed or reversed date range would only earn a 400 page.
+      if (!form.checkValidity()) { form.reportValidity(); return; }
+      form.requestSubmit();
+    });
+  });
+
   // ── List page: project select navigates to a server-rendered URL ────────
   const projectSel = document.getElementById('project-filter');
   if (projectSel) {

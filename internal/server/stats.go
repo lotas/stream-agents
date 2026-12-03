@@ -2,6 +2,7 @@ package server
 
 import (
 	"html/template"
+	"math"
 	"net/http"
 	"sort"
 	"time"
@@ -18,8 +19,95 @@ type statsRow struct {
 	WithCost                                                                                      int
 	Duration                                                                                      time.Duration
 	ActiveDuration                                                                                time.Duration
-	activity                                                                                      []store.Interval
-	agents, projects                                                                              map[string]bool
+	// PerModel marks rows of the model grouping: records and times are per
+	// session and not split by model, so the page leaves them blank.
+	PerModel         bool
+	activity         []store.Interval
+	agents, projects map[string]bool
+	sessions         map[string]bool
+}
+
+// unattributedLabel is the model row for usage no ModelUsage entry carries.
+const unattributedLabel = "(unattributed)"
+
+// modelLabel mirrors report.modelLabel: provider/model, "(unknown)" model.
+func modelLabel(u store.ModelUsage) string {
+	model := u.Model
+	if model == "" {
+		model = "(unknown)"
+	}
+	if u.Provider == "" {
+		return model
+	}
+	return u.Provider + "/" + model
+}
+
+// addPart adds one session's share of a model row: tokens, cost and billed,
+// counting the session, its agent and project once.
+func (row *statsRow) addPart(s store.Session, input, output, cacheRead, cacheWrite int, cost, billed float64, withCost bool) {
+	if row.agents == nil {
+		row.agents, row.projects, row.sessions = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	}
+	if key := s.Agent + "/" + s.ID; !row.sessions[key] {
+		row.sessions[key] = true
+		row.Sessions++
+		if s.HasTokens {
+			row.WithTokens++
+		}
+		if withCost {
+			row.WithCost++
+		}
+	}
+	row.agents[s.Agent] = true
+	if s.Project != "" {
+		row.projects[s.Project] = true
+	}
+	row.Agents, row.Projects = len(row.agents), len(row.projects)
+	row.Input += input
+	row.Output += output
+	row.CacheRead += cacheRead
+	row.CacheWrite += cacheWrite
+	row.Tokens = row.Input + row.Output + row.CacheRead + row.CacheWrite
+	row.Cost += cost
+	row.Billed += billed
+}
+
+// addModels splits a session across model rows from its Usage entries. What
+// the entries don't carry (session totals minus entries) goes to the
+// unattributed row, so model rows always sum to the session totals.
+func addModels(models map[string]*statsRow, s store.Session) {
+	row := func(label string) *statsRow {
+		if models[label] == nil {
+			models[label] = &statsRow{Label: label, PerModel: true}
+		}
+		return models[label]
+	}
+	in, out, cr, cw := s.InputTokens, s.OutputTokens, s.CacheReadTokens, s.CacheCreationTokens
+	cost, billed := 0.0, 0.0
+	if s.HasCost {
+		cost, billed = s.Cost, s.Billed
+	}
+	for _, u := range s.Usage {
+		if u.Total() == 0 && u.Cost == 0 && u.Billed == 0 {
+			continue
+		}
+		uc, ub := 0.0, 0.0
+		if s.HasCost {
+			uc, ub = u.Cost, u.Billed
+		}
+		row(modelLabel(u)).addPart(s, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, uc, ub, s.HasCost && u.HasCost)
+		in, out, cr, cw = in-u.InputTokens, out-u.OutputTokens, cr-u.CacheReadTokens, cw-u.CacheCreationTokens
+		cost, billed = cost-uc, billed-ub
+	}
+	if math.Abs(cost) <= 1e-9 {
+		cost = 0
+	}
+	if math.Abs(billed) <= 1e-9 {
+		billed = 0
+	}
+	if in != 0 || out != 0 || cr != 0 || cw != 0 || cost != 0 || billed != 0 {
+		row(unattributedLabel).addPart(s, in, out, cr, cw, cost, billed, cost != 0 || billed != 0)
+	}
 }
 
 func (row *statsRow) add(s store.Session) {
@@ -67,6 +155,7 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 	var total statsRow
 	periods, agents := map[string]*statsRow{}, map[string]*statsRow{}
 	layout := map[string]string{"year": "2006", "month": "2006-01", "day": "2006-01-02"}[group]
+	byModel := group == "model"
 	for _, s := range sessions {
 		date := s.Started
 		if date.IsZero() {
@@ -76,13 +165,17 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 			agents[s.Agent] = &statsRow{Label: s.Agent}
 		}
 		if (from.IsZero() || !date.Before(from)) && (to.IsZero() || date.Before(to)) {
-			label := date.UTC().Format(layout)
-			if periods[label] == nil {
-				periods[label] = &statsRow{Label: label}
-			}
 			total.add(s)
-			periods[label].add(s)
 			agents[s.Agent].add(s)
+			if byModel {
+				addModels(periods, s)
+			} else {
+				label := date.UTC().Format(layout)
+				if periods[label] == nil {
+					periods[label] = &statsRow{Label: label}
+				}
+				periods[label].add(s)
+			}
 		}
 		for _, span := range s.Activity {
 			if !from.IsZero() && span.Start.Before(from) {
@@ -96,6 +189,9 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 			}
 			total.activity = append(total.activity, span)
 			agents[s.Agent].activity = append(agents[s.Agent].activity, span)
+			if byModel {
+				continue
+			}
 			for start := span.Start.UTC(); start.Before(span.End); {
 				end := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, time.UTC)
 				if end.After(span.End) {
@@ -121,7 +217,20 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 			byAgent = append(byAgent, row)
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Label > rows[j].Label })
+	if byModel {
+		sort.Slice(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			if a.Cost != b.Cost {
+				return a.Cost > b.Cost
+			}
+			if a.Tokens != b.Tokens {
+				return a.Tokens > b.Tokens
+			}
+			return a.Label < b.Label
+		})
+	} else {
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Label > rows[j].Label })
+	}
 	sort.Slice(byAgent, func(i, j int) bool { return byAgent[i].Label < byAgent[j].Label })
 	total.ActiveDuration = store.IntervalDuration(total.activity)
 	return total, rows, byAgent
@@ -133,7 +242,7 @@ func (h *handlers) handleStats(w http.ResponseWriter, r *http.Request) {
 	if d.Group == "" {
 		d.Group = "month"
 	}
-	if d.Group != "year" && d.Group != "month" && d.Group != "day" {
+	if d.Group != "year" && d.Group != "month" && d.Group != "day" && d.Group != "model" {
 		http.Error(w, "invalid grouping", 400)
 		return
 	}

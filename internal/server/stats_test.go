@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -42,7 +43,9 @@ func TestStatsGrouping(t *testing.T) {
 }
 
 func TestStatsPage(t *testing.T) {
-	mux := NewMux(store.NewIndex(statsStore{[]store.Session{{Agent: "claude", Project: "/test", Started: time.Date(2026, 1, 31, 23, 59, 0, 0, time.UTC)}}}), Options{})
+	usage := store.ModelUsage{Provider: "anthropic", Model: "claude-opus-test", Tokens: true}
+	usage.InputTokens = 7
+	mux := NewMux(store.NewIndex(statsStore{[]store.Session{{Agent: "claude", ID: "s1", Project: "/test", Started: time.Date(2026, 1, 31, 23, 59, 0, 0, time.UTC), InputTokens: 7, HasTokens: true, Usage: []store.ModelUsage{usage}}}}), Options{})
 	for _, tc := range []struct {
 		query    string
 		status   int
@@ -53,6 +56,14 @@ func TestStatsPage(t *testing.T) {
 		{"?agent=codex", 200, "No sessions match"},
 		{"?project=missing", 200, "No sessions match"},
 		{"?from=2026-02-01", 200, "No sessions match"},
+		{"?group=model", 200, "anthropic/claude-opus-test"},
+		{"?group=model", 200, "By model"},
+		{"?group=model", 200, `value="model" selected`},
+		{"", 200, "filters filters-labeled"},
+		{"", 200, `data-auto-submit`},
+		{"", 200, `<noscript><button class="chip" type="submit">Apply</button></noscript>`},
+		{"?from=2026-01-01&to=2026-01-31", 200, `name="to" value="2026-01-31" min="2026-01-01"`},
+		{"?group=model&agent=codex", 200, "No sessions match"},
 		{"?group=bad", 400, "invalid grouping"},
 		{"?from=bad", 400, "invalid date"},
 		{"?from=2026-02-01&to=2026-01-01", 400, "start date"},
@@ -103,5 +114,66 @@ func TestActiveTimePages(t *testing.T) {
 	sessions, err := idx.ListAll(context.Background(), "", "")
 	if err != nil || sessions[0].ActiveDuration != 0 {
 		t.Fatal("configured cutoff not applied", err)
+	}
+}
+
+func TestStatsByModel(t *testing.T) {
+	day := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	usage := func(provider, model string, in, out int, cost, billed float64) store.ModelUsage {
+		u := store.ModelUsage{Provider: provider, Model: model, Tokens: true, HasCost: true, Cost: cost, Billed: billed}
+		u.InputTokens, u.OutputTokens = in, out
+		return u
+	}
+	sessions := []store.Session{
+		// single model
+		{Agent: "claude", ID: "a", Project: "/p", Started: day, InputTokens: 100, OutputTokens: 10, HasTokens: true, HasCost: true, Cost: 2, Billed: 2,
+			Usage: []store.ModelUsage{usage("anthropic", "opus", 100, 10, 2, 2)}},
+		// two providers, billed differs from cost
+		{Agent: "codex", ID: "b", Project: "/q", Started: day, InputTokens: 300, OutputTokens: 30, HasTokens: true, HasCost: true, Cost: 4, Billed: 7,
+			Usage: []store.ModelUsage{usage("openai", "gpt-5", 200, 20, 3, 6), usage("openrouter", "gpt-5", 100, 10, 1, 1)}},
+		// session totals exceed its entries: residual goes to (unattributed)
+		{Agent: "claude", ID: "c", Project: "/p", Started: day, InputTokens: 60, OutputTokens: 6, HasTokens: true, HasCost: true, Cost: 1.5, Billed: 3,
+			Usage: []store.ModelUsage{usage("anthropic", "opus", 50, 5, 1, 2)}},
+		// outside the date bounds
+		{Agent: "claude", ID: "d", Started: day.AddDate(0, -1, 0), InputTokens: 999, HasTokens: true, HasCost: true, Cost: 99, Billed: 99,
+			Usage: []store.ModelUsage{usage("anthropic", "haiku", 999, 0, 99, 99)}},
+	}
+	from, to := day.Truncate(24*time.Hour), day.Truncate(24*time.Hour).AddDate(0, 0, 1)
+	total, rows, _ := aggregateStats(sessions, "model", from, to)
+	got := map[string]*statsRow{}
+	for _, r := range rows {
+		if !r.PerModel {
+			t.Fatalf("row %s not marked PerModel", r.Label)
+		}
+		got[r.Label] = r
+	}
+	if len(rows) != 4 || got["anthropic/opus"] == nil || got["openai/gpt-5"] == nil || got["openrouter/gpt-5"] == nil || got[unattributedLabel] == nil {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if got["anthropic/haiku"] != nil {
+		t.Fatal("out-of-range session counted")
+	}
+	if opus := got["anthropic/opus"]; opus.Sessions != 2 || opus.Cost != 3 || opus.Billed != 4 || opus.Tokens != 165 || opus.WithCost != 2 {
+		t.Fatalf("opus: %+v", opus)
+	}
+	if got["openai/gpt-5"].Sessions != 1 || got["openrouter/gpt-5"].Sessions != 1 || got["openai/gpt-5"].Billed != 6 {
+		t.Fatalf("multi-model session: %+v %+v", got["openai/gpt-5"], got["openrouter/gpt-5"])
+	}
+	if u := got[unattributedLabel]; u.Sessions != 1 || math.Abs(u.Cost-0.5) > 1e-9 || math.Abs(u.Billed-1) > 1e-9 || u.Tokens != 11 {
+		t.Fatalf("unattributed: %+v", u)
+	}
+	var cost, billed float64
+	var tokens, input, output int
+	for i, r := range rows {
+		cost, billed, tokens, input, output = cost+r.Cost, billed+r.Billed, tokens+r.Tokens, input+r.Input, output+r.Output
+		if i > 0 && rows[i-1].Cost < r.Cost {
+			t.Fatalf("not sorted by cost: %+v", rows)
+		}
+	}
+	if math.Abs(cost-total.Cost) > 1e-9 || math.Abs(billed-total.Billed) > 1e-9 || tokens != total.Tokens || input != total.Input || output != total.Output {
+		t.Fatalf("model rows don't sum to total: cost %v/%v billed %v/%v tokens %d/%d", cost, total.Cost, billed, total.Billed, tokens, total.Tokens)
+	}
+	if total.Sessions != 3 {
+		t.Fatalf("total: %+v", total)
 	}
 }

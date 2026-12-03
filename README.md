@@ -347,8 +347,14 @@ Project layout:
 
 ## Stats
 
-Open **Stats** in the navigation (at `/stats`) for year, month, or day summaries
-and an agent breakdown. Filter by project, agent, and inclusive date range.
+Open **Stats** in the navigation (at `/stats`) for year, month, day, or model
+summaries (`?group=year|month|day|model`) and an agent breakdown. Grouping by
+model gives one row per `provider/model` with sessions, tokens, estimated cost and
+billed, sorted by cost. A session that used several models counts once in each;
+cost and tokens not tied to a model appear as `(unattributed)`, so the rows always
+add up to the Total card. Records and times are per session and left blank in
+model rows. Filter by project, agent, and inclusive date range; filters apply
+as soon as they change (Reset clears them).
 Metrics include sessions, agent types, projects, transcript records, token usage
 (input, output, cache reads/writes), stored cost estimates, and elapsed session duration.
 Sessions are assigned to their start date in UTC, falling back to file modification

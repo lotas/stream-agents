@@ -10,6 +10,11 @@ main { max-width: 1600px; margin: 1.5rem auto; padding: 0 1.5rem; }
 .filter-select { padding: 0.2rem 0.5rem; border: 1px solid #ccc; border-radius: 999px; font-size: 0.78rem; background: #fff; cursor: pointer; }
 .filters label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
 .filters select { padding: 0.35rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+/* Labeled filter forms (Stats): buttons sit on the inputs' baseline, same height. */
+.filters-labeled { align-items: flex-end; }
+.filters-labeled select, .filters-labeled input, .filters-labeled .chip { height: 2rem; box-sizing: border-box; }
+.filters-labeled input { padding: 0 0.5rem; border: 1px solid #ccc; border-radius: 4px; font: inherit; font-size: 0.85rem; }
+.filters-labeled .chip { margin: 0; font: inherit; font-size: 0.85rem; line-height: 1; justify-content: center; padding: 0 0.9rem; }
 
 .table-wrap { overflow-x: auto; border-radius: 6px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
 .session-list { width: 100%; border-collapse: collapse; background: #fff; table-layout: fixed; }
