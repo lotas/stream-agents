@@ -216,15 +216,15 @@ func parseCodexSession(fpath, id string, mtime time.Time, openrouter *OpenRouter
 				turn.observe(event.Type, line.Timestamp)
 			}
 			if event.Type == "token_count" && event.Info.Total != nil {
-				// Codex reports cumulative totals; repeated events must not be summed.
+				// Codex reports cumulative totals; session totals, usage and cost
+				// all add the per-event delta (a drop in the counter starts a new count).
 				u := event.Info.Total
 				sess.HasTokens = true
-				total := u.tokenUsage()
-				sess.InputTokens = total.InputTokens
-				sess.OutputTokens = total.OutputTokens
-				sess.CacheReadTokens = total.CacheReadTokens
-				sess.CacheCreationTokens = total.CacheCreationTokens
 				delta := u.delta(previousUsage).tokenUsage()
+				sess.InputTokens += delta.InputTokens
+				sess.OutputTokens += delta.OutputTokens
+				sess.CacheReadTokens += delta.CacheReadTokens
+				sess.CacheCreationTokens += delta.CacheCreationTokens
 				var costPtr *float64
 				if cost, ok := codexUsageCost(provider, currentModel, delta, openrouter); ok {
 					sess.HasCost = true

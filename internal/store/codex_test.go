@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,44 @@ func TestCodexCumulativeStats(t *testing.T) {
 	wantCost := (60*2.5 + 40*.25 + 25*15) / 1_000_000
 	if s.Model != "gpt-5.4" || !s.HasCost || s.Cost != wantCost {
 		t.Fatalf("incorrect estimate: %+v, want cost %v", s, wantCost)
+	}
+}
+
+func TestCodexCounterResetTotalsMatchUsage(t *testing.T) {
+	root := t.TempDir()
+	data := strings.Join([]string{
+		`{"timestamp":"2026-01-01T00:00:00Z","type":"turn_context","payload":{"model":"gpt-5-codex"}}`,
+		`{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"output_tokens":100,"cached_input_tokens":400}}}}`,
+		`{"timestamp":"2026-01-01T00:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":3000,"output_tokens":300,"cached_input_tokens":1000}}}}`,
+		// The cumulative counter drops: Codex started a new count.
+		`{"timestamp":"2026-01-01T00:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"output_tokens":50,"cached_input_tokens":200}}}}`,
+	}, "\n") + "\n"
+	path := filepath.Join(root, "rollout-2026-01-01T00-00-00-reset.jsonl")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := store.NewCodexStore(root).ListSessions(context.Background())
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions = %+v, err = %v", sessions, err)
+	}
+	s := sessions[0]
+	var in, out, cr, cw int
+	for _, u := range s.Usage {
+		in += u.InputTokens
+		out += u.OutputTokens
+		cr += u.CacheReadTokens
+		cw += u.CacheCreationTokens
+	}
+	if s.InputTokens != in || s.OutputTokens != out || s.CacheReadTokens != cr || s.CacheCreationTokens != cw {
+		t.Fatalf("session totals %d/%d/%d/%d != usage sums %d/%d/%d/%d", s.InputTokens, s.OutputTokens, s.CacheReadTokens, s.CacheCreationTokens, in, out, cr, cw)
+	}
+	// input (3000-1000) + (500-200), output 300+50, cache read 1000+200
+	if !s.HasTokens || s.InputTokens != 2300 || s.OutputTokens != 350 || s.CacheReadTokens != 1200 || s.CacheCreationTokens != 0 {
+		t.Fatalf("session totals = %+v", s)
+	}
+	wantCost := (2300*1.25 + 1200*.125 + 350*10) / 1_000_000
+	if !s.HasCost || math.Abs(s.Cost-wantCost) > 1e-12 {
+		t.Fatalf("cost = %v, want %v", s.Cost, wantCost)
 	}
 }
 
