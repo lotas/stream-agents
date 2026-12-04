@@ -64,6 +64,18 @@ func TestEstimateModelCost(t *testing.T) {
 			ok:    true,
 		},
 		{
+			model: "gpt-6.2-astra",
+			usage: TokenUsage{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000},
+			want:  48.4,
+			ok:    true,
+		},
+		{
+			model: "gpt-6.2-sol",
+			usage: TokenUsage{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000, CacheCreationTokens: 1_000_000},
+			want:  14.6,
+			ok:    true,
+		},
+		{
 			model: "gpt-6-luna",
 			usage: TokenUsage{InputTokens: 1_000_000, OutputTokens: 1_000_000},
 			want:  .6,

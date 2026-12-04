@@ -85,7 +85,10 @@ sessions that switched models show each distinct model used.
 
 OpenCode's stored cost is used when available. Claude and Codex costs are rough
 API-equivalent estimates calculated from recorded token usage and a small table
-of current standard model prices. Unknown models show no cost. The estimates do
+of current standard model prices. An OpenAI model missing from that table
+falls back to OpenRouter's catalogue price for `openai/<model>` and is marked
+estimated (`cost_estimated` in the API, `~` in `stats`). Models in neither
+source show no cost. The estimates do
 not account for historical price changes or fast, batch, regional, and
 long-context pricing modifiers.
 
@@ -137,7 +140,7 @@ spend from several machines:
         { "agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5",
           "input_tokens": 1200, "output_tokens": 800,
           "cache_read_tokens": 50000, "cache_write_tokens": 3000,
-          "cost": 1.23, "billed": 1.23, "cost_partial": false, "sessions": 2 }
+          "cost": 1.23, "billed": 1.23, "cost_partial": false, "cost_estimated": false, "sessions": 2 }
       ]
     }
   ]
@@ -149,8 +152,9 @@ spend from several machines:
   groups by UTC day, so its daily rows can differ near midnight.)
 - `cost` is the API-price estimate and `billed` is `cost` times the agent's
   cost multiplier for its plan provider (see above); `cost_partial` means some
-  tokens had no known price. `provider` is `anthropic` for Claude, the
-  rollout's `model_provider` for Codex (`openai`, `openrouter`, …).
+  tokens had no known price; `cost_estimated` means some cost came from the
+  OpenRouter catalogue for an OpenAI model not in the built-in table.
+  `provider` is `anthropic` for Claude, the rollout's `model_provider` for Codex (`openai`, `openrouter`, …).
 - Numbers match `stats -group day -breakdown` for the same days.
 - Requests reuse the in-memory session index: only transcripts that changed
   since the last request are re-read.

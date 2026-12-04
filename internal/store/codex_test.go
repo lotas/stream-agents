@@ -339,3 +339,76 @@ func TestCodexOpenRouterRepricedWhenCatalogueLoads(t *testing.T) {
 		t.Fatalf("not re-priced: %+v", s)
 	}
 }
+
+// writeOpenAIRollout writes an OpenAI Codex rollout on model: 1M input
+// (0.5M of it cached) and 1M output tokens.
+func writeOpenAIRollout(t *testing.T, root, model string) {
+	t.Helper()
+	lines := []string{
+		`{"timestamp":"2026-12-04T10:00:00Z","type":"session_meta","payload":{"cwd":"/x"}}`,
+		`{"timestamp":"2026-12-04T10:00:01Z","type":"turn_context","payload":{"model":"` + model + `"}}`,
+		`{"timestamp":"2026-12-04T10:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000000,"cached_input_tokens":500000,"output_tokens":1000000}}}}`,
+	}
+	path := filepath.Join(root, "rollout-2026-12-04T10-00-00-01a236a3-0000-7000-8000-000000000002.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every current -sol/-astra/-luna model is priced from the built-in table.
+func TestCodexCurrentOpenAIModelsPriced(t *testing.T) {
+	for _, model := range []string{"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"} {
+		root := t.TempDir()
+		writeOpenAIRollout(t, root, model)
+		cs := store.NewCodexStore(root)
+		cs.OpenRouter = loadedCatalogue(t)
+		sessions, err := cs.ListSessions(context.Background())
+		if err != nil || len(sessions) != 1 || len(sessions[0].Usage) != 1 {
+			t.Fatalf("%s: sessions = %+v, err = %v", model, sessions, err)
+		}
+		s, u := sessions[0], sessions[0].Usage[0]
+		if !s.HasCost || s.Cost <= 0 || u.CostPartial() || u.Estimated || u.Provider != "openai" {
+			t.Errorf("%s: cost %v, usage %+v", model, s.Cost, u)
+		}
+	}
+}
+
+// An OpenAI model missing from the table is unpriced until the catalogue
+// lists it as openai/<model>; then it is priced as an estimate, without the
+// rollout changing. A model in neither source stays unpriced.
+func TestCodexOpenAIFallbackRepricedWhenCatalogueLoads(t *testing.T) {
+	root := t.TempDir()
+	writeOpenAIRollout(t, root, "gpt-9-test")
+	cs := store.NewCodexStore(root)
+	cs.OpenRouter = &store.OpenRouterCatalogue{}
+	sessions, _ := cs.ListSessions(context.Background())
+	if u := sessions[0].Usage[0]; sessions[0].HasCost || !u.CostPartial() || u.Estimated {
+		t.Fatalf("priced without a catalogue: %+v", u)
+	}
+	data := `{"data":[{"id":"openai/gpt-9-test","pricing":{"prompt":"0.000001","completion":"0.000004","input_cache_read":"0.0000001"}}]}`
+	path := filepath.Join(t.TempDir(), "models.json")
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.OpenRouter.LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	sessions, _ = cs.ListSessions(context.Background())
+	// 0.5M uncached input at $1, 0.5M cache reads at $0.1, 1M output at $4.
+	const want = .5 + .05 + 4
+	if s, u := sessions[0], sessions[0].Usage[0]; !s.HasCost || !near(s.Cost, want) || u.CostPartial() || !u.Estimated || u.Provider != "openai" {
+		t.Fatalf("not re-priced as estimate: cost %v, usage %+v", s.Cost, u)
+	}
+
+	other := t.TempDir()
+	writeOpenAIRollout(t, other, "gpt-9-unknown")
+	cs = store.NewCodexStore(other)
+	cs.OpenRouter = &store.OpenRouterCatalogue{}
+	if err := cs.OpenRouter.LoadFile(path); err != nil {
+		t.Fatal(err)
+	}
+	sessions, _ = cs.ListSessions(context.Background())
+	if u := sessions[0].Usage[0]; sessions[0].HasCost || u.Cost != 0 || !u.CostPartial() || u.Estimated {
+		t.Fatalf("unknown model got a price: %+v", u)
+	}
+}

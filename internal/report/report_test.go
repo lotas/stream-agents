@@ -174,3 +174,28 @@ func TestAgentModels(t *testing.T) {
 		t.Fatalf("agent models:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestEstimatedCostMarked(t *testing.T) {
+	est := usage("openai", "gpt-9-test", 100, 2, true)
+	est.Estimated = true
+	sessions := []store.Session{{Agent: "codex", ID: "e", Project: "/p", Started: time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC),
+		Usage: []store.ModelUsage{est, usage("openai", "gpt-6.2-sol", 100, 1, true)}}}
+	rep := Build(sessions, Options{Group: "day"}, time.UTC)
+	if !rep.Total.CostEstimated || rep.Total.CostPartial {
+		t.Fatalf("total = %+v", rep.Total)
+	}
+	for _, m := range rep.Models {
+		if m.CostEstimated != (m.Label == "openai/gpt-9-test") {
+			t.Errorf("model %s estimated = %v", m.Label, m.CostEstimated)
+		}
+	}
+	var b bytes.Buffer
+	if err := WriteText(&b, rep, []string{SectionModel}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"~$2.00", "~$3.00", "~ includes an estimated price"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, b.String())
+		}
+	}
+}

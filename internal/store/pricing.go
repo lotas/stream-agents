@@ -11,13 +11,15 @@ type modelPrice struct {
 	Output     float64
 }
 
-// Prices checked 2026-11-02 against the providers' standard API pricing:
+// Prices checked 2026-12-04 against the providers' standard API pricing:
 //
 //	OpenAI: https://developers.openai.com/api/docs/pricing
 //	Anthropic: https://docs.anthropic.com/en/docs/about-claude/pricing
 //
 // Fast, batch, regional, and long-context modifiers are intentionally omitted.
 var modelPrices = map[string]modelPrice{
+	"gpt-6.2-astra":     {Input: 8, CacheRead: .4, CacheWrite: 10, Output: 40},
+	"gpt-6.2-sol":       {Input: 2, CacheRead: .1, CacheWrite: 2.5, Output: 10},
 	"gpt-6-astra":       {Input: 10, CacheRead: 1, CacheWrite: 12.5, Output: 50},
 	"gpt-6.1-sol":       {Input: 2, CacheRead: .1, CacheWrite: 2.5, Output: 10},
 	"gpt-6.1-terra":     {Input: 1, CacheRead: .05, CacheWrite: 1.25, Output: 5},

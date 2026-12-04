@@ -46,7 +46,10 @@ type Row struct {
 	Cost        float64 `json:"cost"`                  // at API prices
 	Billed      float64 `json:"billed"`                // Cost scaled by per-agent cost multipliers
 	CostPartial bool    `json:"costPartial,omitempty"` // some tokens had no known price
-	Models      []*Row  `json:"models,omitempty"`
+	// CostEstimated: some of Cost came from a fallback price (OpenRouter
+	// catalogue for an OpenAI model missing from the built-in table).
+	CostEstimated bool   `json:"costEstimated,omitempty"`
+	Models        []*Row `json:"models,omitempty"`
 
 	// Agent, Provider and Model identify the rows of AgentModels.
 	Agent    string `json:"-"`
@@ -101,6 +104,9 @@ func (r *Row) addUsage(u store.ModelUsage) {
 	r.Billed += u.Billed
 	if u.CostPartial() {
 		r.CostPartial = true
+	}
+	if u.Estimated {
+		r.CostEstimated = true
 	}
 }
 
@@ -283,12 +289,19 @@ func WriteText(w io.Writer, rep *Report, sections []string) error {
 	if partial {
 		b.WriteString("* includes tokens from models without a known price\n")
 	}
+	if rep.Total.CostEstimated {
+		b.WriteString("~ includes an estimated price (OpenRouter catalogue for an OpenAI model not in the built-in table)\n")
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
 func cellsFor(label string, r *Row) []string {
 	cost, billed := fmtCost(r.Cost), fmtCost(r.Billed)
+	if r.CostEstimated {
+		cost = "~" + cost
+		billed = "~" + billed
+	}
 	if r.CostPartial {
 		cost += "*"
 		billed += "*"

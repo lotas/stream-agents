@@ -16,8 +16,10 @@ type codexEntry struct {
 	path    string
 	mtime   time.Time
 	session Session
-	// needsCatalogue marks a session with OpenRouter usage, priced against
-	// catalogue version catalogue; it is re-parsed when the catalogue changes.
+	// needsCatalogue marks a session whose pricing depends on the OpenRouter
+	// catalogue (OpenRouter usage, or OpenAI usage missing from the built-in
+	// table), priced against catalogue version catalogue; it is re-parsed when
+	// the catalogue changes.
 	needsCatalogue bool
 	catalogue      uint64
 }
@@ -98,7 +100,7 @@ func (s *CodexStore) ListSessions(ctx context.Context) ([]Session, error) {
 
 		sess := parseCodexSession(path, id, mtime, s.OpenRouter)
 		s.index[id] = codexEntry{path: path, mtime: mtime, session: sess,
-			needsCatalogue: sess.hasProvider("openrouter"), catalogue: version}
+			needsCatalogue: sess.needsCatalogue(), catalogue: version}
 		return nil
 	})
 	if os.IsNotExist(err) {
@@ -148,20 +150,43 @@ func codexIDFromPath(path string) string {
 }
 
 // codexUsageCost prices usage of model on provider. OpenAI models come from
-// the built-in table, OpenRouter models from the catalogue; other providers
-// are unpriced.
-func codexUsageCost(provider, model string, usage TokenUsage, openrouter *OpenRouterCatalogue) (float64, bool) {
+// the built-in table, falling back to the OpenRouter catalogue's
+// "openai/<model>" entry (estimated); OpenRouter models come from the
+// catalogue; other providers are unpriced.
+func codexUsageCost(provider, model string, usage TokenUsage, openrouter *OpenRouterCatalogue) (cost float64, ok, estimated bool) {
 	switch provider {
 	case "openai":
-		return estimateModelCost(model, usage)
+		if cost, ok := estimateModelCost(model, usage); ok {
+			return cost, true, false
+		}
+		if model == "" {
+			return 0, false, false
+		}
+		price, ok := openrouter.Price("openai/" + model)
+		if !ok {
+			return 0, false, false
+		}
+		return costFromPrice(price, usage), true, true
 	case "openrouter":
 		price, ok := openrouter.Price(model)
 		if !ok {
-			return 0, false
+			return 0, false, false
 		}
-		return costFromPrice(price, usage), true
+		return costFromPrice(price, usage), true, false
 	}
-	return 0, false
+	return 0, false, false
+}
+
+// needsCatalogue reports whether a Codex session's cost depends on the
+// OpenRouter catalogue: OpenRouter usage, or OpenAI usage that is unpriced or
+// priced from the catalogue fallback.
+func (s *Session) needsCatalogue() bool {
+	for _, u := range s.Usage {
+		if u.Provider == "openrouter" || (u.Provider == "openai" && (u.CostPartial() || u.Estimated)) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCodexSession(fpath, id string, mtime time.Time, openrouter *OpenRouterCatalogue) Session {
@@ -226,12 +251,13 @@ func parseCodexSession(fpath, id string, mtime time.Time, openrouter *OpenRouter
 				sess.CacheReadTokens += delta.CacheReadTokens
 				sess.CacheCreationTokens += delta.CacheCreationTokens
 				var costPtr *float64
-				if cost, ok := codexUsageCost(provider, currentModel, delta, openrouter); ok {
+				cost, ok, estimated := codexUsageCost(provider, currentModel, delta, openrouter)
+				if ok {
 					sess.HasCost = true
 					sess.Cost += cost
 					costPtr = &cost
 				}
-				sess.addUsage(provider, currentModel, &delta, costPtr)
+				sess.addUsage(provider, currentModel, &delta, costPtr, estimated)
 				previousUsage = *u
 			}
 		}

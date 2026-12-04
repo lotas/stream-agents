@@ -36,3 +36,13 @@ func TestLLMsTxtServedToRemotePeers(t *testing.T) {
 		t.Errorf("remote /stats: status %d, want 403", w.Code)
 	}
 }
+
+// The pricing fallback and its flag are documented (T-8).
+func TestLLMsTxtDocumentsPricingFallback(t *testing.T) {
+	doc := string(llmsTxt)
+	for _, s := range []string{"`cost_estimated: true`", "`openai/<model>`", "totals.cost_estimated", "no price is guessed"} {
+		if !strings.Contains(doc, s) {
+			t.Errorf("llms.txt does not mention %q", s)
+		}
+	}
+}

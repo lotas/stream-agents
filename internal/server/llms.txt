@@ -49,6 +49,7 @@ Daily aggregates for the last `N` local calendar days including today, oldest fi
           "cost": 0.057372,
           "billed": 0.100402,
           "cost_partial": false,
+          "cost_estimated": false,
           "sessions": 2
         }
       ]
@@ -63,10 +64,12 @@ Daily aggregates for the last `N` local calendar days including today, oldest fi
 - Tokens are raw token counts. `cost` is an estimate in USD (see Pricing below). Costs are rounded to 6 decimals.
 - `billed` = `cost` × the agent's entry in `cost_multipliers` (unlisted agents are 1), but only for usage on the agent's own plan provider: `codex` → `openai`, `claude` → `anthropic`. Usage on any other provider (e.g. Codex on `openrouter`, which bills the API key per token) has `billed` = `cost`. OpenCode applies its multiplier, if any, to all its usage.
 - `cost_partial: true` means some tokens used a model with no known price (or an unknown provider), so `cost` is too low.
+- `cost_estimated: true` means some of `cost` came from a fallback price: an `openai` model missing from the built-in table, priced from the OpenRouter catalogue (see Pricing). The cost is plausible but may differ from OpenAI's own price. Both flags can be true on a session or day mixing such models.
 
 Pricing:
 
-- `openai` and `anthropic` models: a built-in table of standard API prices.
+- `openai` and `anthropic` models: a built-in table of standard API prices (short-context, 30-minute cache-write tier; checked 2026-12-04). The table is authoritative.
+- `openai` models missing from the table (e.g. a model released after the server was built): the OpenRouter catalogue entry `openai/<model>` (e.g. `openai/gpt-6.3-sol`), reported with `cost_estimated: true`. The usage keeps provider `openai`, so `billed` still applies the `codex` multiplier. Such sessions are re-priced, without restarting, whenever the catalogue loads or refreshes. A model in neither the table nor the catalogue is unpriced (`cost_partial: true`); no price is guessed from a similar model name.
 - `openrouter` models: OpenRouter's public catalogue (`GET https://openrouter.ai/api/v1/models`, no API key; the server never reads or sends one), cached on disk at `<user cache dir>/stream-agents/openrouter-models.json` and refreshed every 24 h. When a fetch fails the last good copy is used; with no copy at all, OpenRouter usage is unpriced (`cost_partial: true`) until the first fetch succeeds, after which it is priced without restarting. Prices used: `prompt` (input), `completion` (output; reasoning tokens are billed as output), `input_cache_read` and `input_cache_write` (each falls back to `prompt` when absent or `"0"`). Per-request, web-search and image fees are ignored. A model id not in the catalogue is retried without its `:variant` suffix (`x/y:nitro` → `x/y`); a model still not found gives `cost_partial: true`. `-openrouter-models off` (env `STREAM_AGENTS_OPENROUTER_MODELS`) stops fetching but still uses a cached copy.
 - OpenCode: its own stored cost when present.
 - Other Codex providers are unpriced (`cost_partial: true`).
@@ -151,9 +154,9 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
       "started": "2026-09-19T11:43:38Z",
       "last_activity": "2026-09-19T12:53:04Z",
       "models": [
-        { "provider": "openai", "model": "gpt-5.6-sol", "input_tokens": 112041, "output_tokens": 2817, "cache_read_tokens": 578688, "cache_write_tokens": 0, "cost": 0.735979, "billed": 1.287964, "cost_partial": false },
-        { "provider": "openai", "model": "gpt-5.6-terra", "input_tokens": 63237, "output_tokens": 6498, "cache_read_tokens": 792832, "cache_write_tokens": 0, "cost": 0.363016, "billed": 0.635279, "cost_partial": false },
-        { "provider": "openai", "model": "gpt-5.6-luna", "input_tokens": 40523, "output_tokens": 3824, "cache_read_tokens": 212224, "cache_write_tokens": 0, "cost": 0.016938, "billed": 0.029641, "cost_partial": false }
+        { "provider": "openai", "model": "gpt-5.6-sol", "input_tokens": 112041, "output_tokens": 2817, "cache_read_tokens": 578688, "cache_write_tokens": 0, "cost": 0.735979, "billed": 1.287964, "cost_partial": false, "cost_estimated": false },
+        { "provider": "openai", "model": "gpt-5.6-terra", "input_tokens": 63237, "output_tokens": 6498, "cache_read_tokens": 792832, "cache_write_tokens": 0, "cost": 0.363016, "billed": 0.635279, "cost_partial": false, "cost_estimated": false },
+        { "provider": "openai", "model": "gpt-5.6-luna", "input_tokens": 40523, "output_tokens": 3824, "cache_read_tokens": 212224, "cache_write_tokens": 0, "cost": 0.016938, "billed": 0.029641, "cost_partial": false, "cost_estimated": false }
       ],
       "input_tokens": 215801,
       "output_tokens": 13139,
@@ -162,6 +165,7 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
       "cost": 1.115933,
       "billed": 1.952884,
       "cost_partial": false,
+      "cost_estimated": false,
       "subagents": 0
     },
     {
@@ -172,7 +176,7 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
       "started": "2026-12-02T12:03:29Z",
       "last_activity": "2026-12-02T12:09:41Z",
       "models": [
-        { "provider": "openrouter", "model": "amazon/ergo-1.0", "input_tokens": 157308, "output_tokens": 19113, "cache_read_tokens": 671232, "cache_write_tokens": 0, "cost": 0.234784, "billed": 0.234784, "cost_partial": false }
+        { "provider": "openrouter", "model": "amazon/ergo-1.0", "input_tokens": 157308, "output_tokens": 19113, "cache_read_tokens": 671232, "cache_write_tokens": 0, "cost": 0.234784, "billed": 0.234784, "cost_partial": false, "cost_estimated": false }
       ],
       "input_tokens": 157308,
       "output_tokens": 19113,
@@ -181,15 +185,16 @@ If both are given, `ids` wins. No match is `200` with `"sessions": []`, never `4
       "cost": 0.234784,
       "billed": 0.234784,
       "cost_partial": false,
+      "cost_estimated": false,
       "subagents": 0
     }
   ],
-  "totals": { "cost": 1.350717, "billed": 2.187668, "cost_partial": false }
+  "totals": { "cost": 1.350717, "billed": 2.187668, "cost_partial": false, "cost_estimated": false }
 }
 ```
 
 - Subagents are rolled into their parent's row, tokens and cost, and get no row of their own: Claude Task/Agent subagents (`<session>/subagents/agent-*.jsonl`, and old-layout top-level `agent-*.jsonl` sidechain files via their `sessionId`), Codex `thread_spawn` subagents (via `parent_thread_id`), OpenCode child sessions (`parent_id`), nested ones included. A child counts towards its parent whatever its own directory or start time. `subagents` is the number of child sessions folded in (Claude `subagents/` files are already part of the parent and not counted). Subagents that don't name a parent (Codex `guardian`/review runs) and program-driven runs (`claude -p`, `codex exec`) are rows of their own.
-- Pricing, `cost_multipliers`, `billed` and `cost_partial` are exactly those of `/api/v1/usage`; `cwd=/&days=N` totals match its sum over the same days. `models` merge a model's usage across the session and its subagents, most expensive first; they add up to the session's tokens, `cost` and `billed`, and sessions add up to `totals` (all rounded to 6 decimals). A session's `cost_partial` is true if any model's is; so is `totals.cost_partial`.
+- Pricing, `cost_multipliers`, `billed`, `cost_partial` and `cost_estimated` are exactly those of `/api/v1/usage`; `cwd=/&days=N` totals match its sum over the same days. `models` merge a model's usage across the session and its subagents, most expensive first; they add up to the session's tokens, `cost` and `billed`, and sessions add up to `totals` (all rounded to 6 decimals). A session's `cost_partial` and `cost_estimated` are true if any model's is; so are `totals.cost_partial` and `totals.cost_estimated`.
 - `cwd`: the session's working directory (for sessions run in a devtainer, the host project path they were mounted at), never folded to its repo: a git worktree's sessions match only under the worktree path (unlike `project` on `/` and `/stats`). `title`: as in `/api/v1/sessions`. `started`: first record, RFC 3339 UTC (`""` if unknown). `last_activity`: newest record or file write of the session or any of its subagents.
 - Order: newest `started` first (the example is abridged).
 - `provider`: as in `/api/v1/usage`. Codex sessions run through OpenRouter report `openrouter`, are priced from the OpenRouter catalogue and have `billed` = `cost` (no `codex` multiplier); see Pricing under `/api/v1/usage`.

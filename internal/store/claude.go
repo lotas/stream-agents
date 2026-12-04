@@ -292,7 +292,7 @@ func (s *ClaudeStore) parseSessionMeta(fpath, id, dirName string, mtime time.Tim
 						sess.Cost += cost
 						costPtr = &cost
 					}
-					sess.addUsage("anthropic", msg.Model, &usage, costPtr)
+					sess.addUsage("anthropic", msg.Model, &usage, costPtr, false)
 				}
 			}
 		}

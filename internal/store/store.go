@@ -70,7 +70,10 @@ type ModelUsage struct {
 	Tokens  bool // usage carried token counts
 	HasCost bool
 	Cost    float64
-	Billed  float64 // Cost scaled by Index.UsageMultiplier(agent, Provider); set by Index.ListAll
+	// Estimated: some of Cost came from a fallback price (the OpenRouter
+	// catalogue for an OpenAI model missing from the built-in table).
+	Estimated bool
+	Billed    float64 // Cost scaled by Index.UsageMultiplier(agent, Provider); set by Index.ListAll
 }
 
 // hasProvider reports whether any of the session's usage ran on provider.
@@ -84,8 +87,9 @@ func (s *Session) hasProvider(provider string) bool {
 }
 
 // addUsage accumulates usage for provider/model into the session's per-model
-// breakdown. A nil cost means the price is unknown.
-func (s *Session) addUsage(provider, model string, usage *TokenUsage, cost *float64) {
+// breakdown. A nil cost means the price is unknown; estimated marks a cost
+// taken from a fallback price.
+func (s *Session) addUsage(provider, model string, usage *TokenUsage, cost *float64, estimated bool) {
 	i := 0
 	for i < len(s.Usage) && (s.Usage[i].Provider != provider || s.Usage[i].Model != model) {
 		i++
@@ -104,6 +108,7 @@ func (s *Session) addUsage(provider, model string, usage *TokenUsage, cost *floa
 	if cost != nil {
 		u.HasCost = true
 		u.Cost += *cost
+		u.Estimated = u.Estimated || estimated
 	}
 }
 
@@ -130,7 +135,7 @@ func (s *Session) addSessionUsage(other Session) {
 		if u.HasCost {
 			cost = &u.Cost
 		}
-		s.addUsage(u.Provider, u.Model, usage, cost)
+		s.addUsage(u.Provider, u.Model, usage, cost, u.Estimated)
 	}
 }
 

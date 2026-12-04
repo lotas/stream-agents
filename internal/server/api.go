@@ -125,10 +125,11 @@ type UsageEntry struct {
 	OutputTokens     int     `json:"output_tokens"`
 	CacheReadTokens  int     `json:"cache_read_tokens"`
 	CacheWriteTokens int     `json:"cache_write_tokens"`
-	Cost             float64 `json:"cost"`         // estimate at standard API prices
-	Billed           float64 `json:"billed"`       // cost × the agent's cost multiplier
-	CostPartial      bool    `json:"cost_partial"` // some tokens had no known price
-	Sessions         int     `json:"sessions"`     // sessions started this day that used this model
+	Cost             float64 `json:"cost"`           // estimate at standard API prices
+	Billed           float64 `json:"billed"`         // cost × the agent's cost multiplier
+	CostPartial      bool    `json:"cost_partial"`   // some tokens had no known price
+	CostEstimated    bool    `json:"cost_estimated"` // some cost came from a fallback price
+	Sessions         int     `json:"sessions"`       // sessions started this day that used this model
 }
 
 func (a *apiHandlers) handleUsage(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +183,7 @@ func BuildUsage(sessions []store.Session, now time.Time, loc *time.Location, day
 				day.By = append(day.By, UsageEntry{
 					Agent: m.Agent, Provider: m.Provider, Model: m.Model,
 					InputTokens: m.Input, OutputTokens: m.Output, CacheReadTokens: m.CacheRead, CacheWriteTokens: m.CacheWrite,
-					Cost: roundCost(m.Cost), Billed: roundCost(m.Billed), CostPartial: m.CostPartial, Sessions: m.Sessions,
+					Cost: roundCost(m.Cost), Billed: roundCost(m.Billed), CostPartial: m.CostPartial, CostEstimated: m.CostEstimated, Sessions: m.Sessions,
 				})
 			}
 		}

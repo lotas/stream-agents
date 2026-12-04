@@ -204,7 +204,7 @@ func (s *OpenCodeStore) readSessions(ctx context.Context) ([]Session, error) {
 				}
 			}
 			provider, modelID := data.providerModel()
-			sess.addUsage(provider, modelID, usage, data.Cost)
+			sess.addUsage(provider, modelID, usage, data.Cost, false)
 		}
 		model := data.model()
 		if model != "" {

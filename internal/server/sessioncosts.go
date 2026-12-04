@@ -33,10 +33,11 @@ type SessionCost struct {
 	OutputTokens     int         `json:"output_tokens"`
 	CacheReadTokens  int         `json:"cache_read_tokens"`
 	CacheWriteTokens int         `json:"cache_write_tokens"`
-	Cost             float64     `json:"cost"`         // estimate at standard API prices
-	Billed           float64     `json:"billed"`       // cost × the agent's multiplier, for its plan provider only
-	CostPartial      bool        `json:"cost_partial"` // some tokens had no known price
-	Subagents        int         `json:"subagents"`    // child sessions folded into this row
+	Cost             float64     `json:"cost"`           // estimate at standard API prices
+	Billed           float64     `json:"billed"`         // cost × the agent's multiplier, for its plan provider only
+	CostPartial      bool        `json:"cost_partial"`   // some tokens had no known price
+	CostEstimated    bool        `json:"cost_estimated"` // some cost came from a fallback price
+	Subagents        int         `json:"subagents"`      // child sessions folded into this row
 }
 
 type ModelCost struct {
@@ -49,12 +50,14 @@ type ModelCost struct {
 	Cost             float64 `json:"cost"`
 	Billed           float64 `json:"billed"`
 	CostPartial      bool    `json:"cost_partial"`
+	CostEstimated    bool    `json:"cost_estimated"`
 }
 
 type CostTotals struct {
-	Cost        float64 `json:"cost"`
-	Billed      float64 `json:"billed"`
-	CostPartial bool    `json:"cost_partial"`
+	Cost          float64 `json:"cost"`
+	Billed        float64 `json:"billed"`
+	CostPartial   bool    `json:"cost_partial"`
+	CostEstimated bool    `json:"cost_estimated"`
 }
 
 // SessionCostsQuery selects sessions: IDs ("agent/id") when set, otherwise
@@ -194,6 +197,7 @@ func BuildSessionCosts(sessions []store.Session, q SessionCostsQuery, now time.T
 		out.Totals.Cost += row.Cost
 		out.Totals.Billed += row.Billed
 		out.Totals.CostPartial = out.Totals.CostPartial || row.CostPartial
+		out.Totals.CostEstimated = out.Totals.CostEstimated || row.CostEstimated
 	}
 	out.Totals.Cost, out.Totals.Billed = roundCost(out.Totals.Cost), roundCost(out.Totals.Billed)
 	sort.SliceStable(out.Sessions, func(i, j int) bool {
@@ -236,6 +240,7 @@ func sessionCost(s store.Session, children []store.Session) SessionCost {
 			m.Cost += u.Cost
 			m.Billed += u.Billed
 			m.CostPartial = m.CostPartial || u.CostPartial()
+			m.CostEstimated = m.CostEstimated || u.Estimated
 		}
 	}
 	if !last.IsZero() {
@@ -252,6 +257,7 @@ func sessionCost(s store.Session, children []store.Session) SessionCost {
 		row.Cost += m.Cost
 		row.Billed += m.Billed
 		row.CostPartial = row.CostPartial || m.CostPartial
+		row.CostEstimated = row.CostEstimated || m.CostEstimated
 	}
 	row.Cost, row.Billed = roundCost(row.Cost), roundCost(row.Billed)
 	sort.SliceStable(row.Models, func(i, j int) bool { return row.Models[i].Cost > row.Models[j].Cost })

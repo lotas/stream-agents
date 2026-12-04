@@ -143,3 +143,46 @@ func TestSessionCostsBadQuery(t *testing.T) {
 		}
 	}
 }
+
+// Estimated usage (an OpenAI model priced from the OpenRouter catalogue)
+// is flagged on the model, the session and the totals, and in /api/v1/usage.
+func TestCostEstimatedFlag(t *testing.T) {
+	day := time.Date(2026, 10, 16, 9, 0, 0, 0, apiLoc)
+	sessions := []store.Session{
+		{Agent: "codex", ID: "est", Project: "/x/est", Started: day, Usage: []store.ModelUsage{
+			{Provider: "openai", Model: "gpt-9-test", TokenUsage: store.TokenUsage{InputTokens: 10}, Tokens: true, HasCost: true, Cost: 1, Estimated: true},
+			{Provider: "openai", Model: "gpt-6.2-sol", TokenUsage: store.TokenUsage{InputTokens: 10}, Tokens: true, HasCost: true, Cost: 2},
+		}},
+		{Agent: "codex", ID: "exact", Project: "/x/est", Started: day, Usage: []store.ModelUsage{
+			{Provider: "openai", Model: "gpt-6.2-sol", TokenUsage: store.TokenUsage{InputTokens: 10}, Tokens: true, HasCost: true, Cost: 2},
+		}},
+	}
+	resp := BuildSessionCosts(sessions, SessionCostsQuery{CWD: "/x/est", Days: 3}, apiNow, apiLoc, nil)
+	if !resp.Totals.CostEstimated || resp.Totals.CostPartial {
+		t.Errorf("totals = %+v, want estimated, not partial", resp.Totals)
+	}
+	for _, s := range resp.Sessions {
+		if s.CostEstimated != (s.ID == "est") {
+			t.Errorf("session %s cost_estimated = %v", s.ID, s.CostEstimated)
+		}
+		for _, m := range s.Models {
+			if m.CostEstimated != (m.Model == "gpt-9-test") {
+				t.Errorf("session %s model %s cost_estimated = %v", s.ID, m.Model, m.CostEstimated)
+			}
+		}
+	}
+
+	usage := BuildUsage(sessions, apiNow, apiLoc, 3, nil)
+	found := 0
+	for _, d := range usage.Days {
+		for _, e := range d.By {
+			found++
+			if e.CostEstimated != (e.Model == "gpt-9-test") || e.CostPartial {
+				t.Errorf("usage entry %+v", e)
+			}
+		}
+	}
+	if found != 2 {
+		t.Errorf("usage entries = %d, want 2", found)
+	}
+}

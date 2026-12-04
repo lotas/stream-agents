@@ -154,7 +154,7 @@ func TestUsageJSONShape(t *testing.T) {
 		t.Fatalf("zero day by = %v", by)
 	}
 	entry := days[0].(map[string]any)["by"].([]any)[0].(map[string]any)
-	want := []string{"agent", "billed", "cache_read_tokens", "cache_write_tokens", "cost", "cost_partial", "input_tokens", "model", "output_tokens", "provider", "sessions"}
+	want := []string{"agent", "billed", "cache_read_tokens", "cache_write_tokens", "cost", "cost_estimated", "cost_partial", "input_tokens", "model", "output_tokens", "provider", "sessions"}
 	if got := keys(entry); !reflect.DeepEqual(got, want) {
 		t.Fatalf("entry keys = %v, want %v", got, want)
 	}
