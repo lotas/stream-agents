@@ -22,6 +22,7 @@ type statsRow struct {
 	// PerModel marks rows of the model grouping: records and times are per
 	// session and not split by model, so the page leaves them blank.
 	PerModel         bool
+	period           string
 	activity         []store.Interval
 	agents, projects map[string]bool
 	sessions         map[string]bool
@@ -75,10 +76,15 @@ func (row *statsRow) addPart(s store.Session, input, output, cacheRead, cacheWri
 // addModels splits a session across model rows from its Usage entries. What
 // the entries don't carry (session totals minus entries) goes to the
 // unattributed row, so model rows always sum to the session totals.
-func addModels(models map[string]*statsRow, s store.Session) {
-	row := func(label string) *statsRow {
+// A non-empty period prefixes the row label, giving one row per period and model.
+func addModels(models map[string]*statsRow, s store.Session, period string) {
+	row := func(model string) *statsRow {
+		label := model
+		if period != "" {
+			label = period + " · " + model
+		}
 		if models[label] == nil {
-			models[label] = &statsRow{Label: label, PerModel: true}
+			models[label] = &statsRow{Label: label, PerModel: true, period: period}
 		}
 		return models[label]
 	}
@@ -139,12 +145,12 @@ func (row *statsRow) add(s store.Session) {
 }
 
 type statsData struct {
-	Heatmaps                                               []activityHeatmap
-	PageTitle, Group, AgentFilter, ProjectFilter, From, To string
-	Projects                                               []string
-	IdleCutoff, CostMultipliers                            string
-	Total                                                  statsRow
-	Periods, ByAgent                                       []*statsRow
+	Heatmaps                                                           []activityHeatmap
+	PageTitle, Group, GroupLabel, AgentFilter, ProjectFilter, From, To string
+	Projects                                                           []string
+	IdleCutoff, CostMultipliers                                        string
+	Total                                                              statsRow
+	Periods, ByAgent                                                   []*statsRow
 }
 
 func aggregateStats(sessions []store.Session, group string, bounds ...time.Time) (statsRow, []*statsRow, []*statsRow) {
@@ -155,7 +161,8 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 	var total statsRow
 	periods, agents := map[string]*statsRow{}, map[string]*statsRow{}
 	layout := map[string]string{"year": "2006", "month": "2006-01", "day": "2006-01-02"}[group]
-	byModel := group == "model"
+	modelLayout := map[string]string{"day-model": "2006-01-02", "month-model": "2006-01"}[group]
+	byModel := group == "model" || modelLayout != ""
 	for _, s := range sessions {
 		date := s.Started
 		if date.IsZero() {
@@ -168,7 +175,11 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 			total.add(s)
 			agents[s.Agent].add(s)
 			if byModel {
-				addModels(periods, s)
+				period := ""
+				if modelLayout != "" {
+					period = date.UTC().Format(modelLayout)
+				}
+				addModels(periods, s, period)
 			} else {
 				label := date.UTC().Format(layout)
 				if periods[label] == nil {
@@ -220,6 +231,9 @@ func aggregateStats(sessions []store.Session, group string, bounds ...time.Time)
 	if byModel {
 		sort.Slice(rows, func(i, j int) bool {
 			a, b := rows[i], rows[j]
+			if a.period != b.period {
+				return a.period > b.period
+			}
 			if a.Cost != b.Cost {
 				return a.Cost > b.Cost
 			}
@@ -242,10 +256,12 @@ func (h *handlers) handleStats(w http.ResponseWriter, r *http.Request) {
 	if d.Group == "" {
 		d.Group = "month"
 	}
-	if d.Group != "year" && d.Group != "month" && d.Group != "day" && d.Group != "model" {
+	label, ok := map[string]string{"year": "year", "month": "month", "day": "day", "model": "model", "day-model": "day and model", "month-model": "month and model"}[d.Group]
+	if !ok {
 		http.Error(w, "invalid grouping", 400)
 		return
 	}
+	d.GroupLabel = label
 	var from, to time.Time
 	for _, field := range []struct {
 		value string

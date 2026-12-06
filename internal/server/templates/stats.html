@@ -1,9 +1,9 @@
 {{template "layout.html" .}}
 {{define "content"}}
 <h1>Stats</h1>
-<p class="stats-note">Sessions and their usage are grouped by session start date in UTC (file modification date when unavailable). Sessions spanning multiple days count toward their starting period. Grouped by model, a session counts once per model it used (provider/model); cost and tokens not tied to a model appear as (unattributed); records and times are per session and not split. Filters apply as soon as you change them.</p>
+<p class="stats-note">Sessions and their usage are grouped by session start date in UTC (file modification date when unavailable). Sessions spanning multiple days count toward their starting period. Grouped by model, a session counts once per model it used (provider/model); cost and tokens not tied to a model appear as (unattributed); Day × Model and Month × Model give one row per start date and model, with the same rules; records and times are per session and not split. Filters apply as soon as you change them.</p>
 <form class="filters filters-labeled" action="/stats" method="get" data-auto-submit>
-  <label>Group by<select name="group"><option value="year" {{if eq .Group "year"}}selected{{end}}>Year</option><option value="month" {{if eq .Group "month"}}selected{{end}}>Month</option><option value="day" {{if eq .Group "day"}}selected{{end}}>Day</option><option value="model" {{if eq .Group "model"}}selected{{end}}>Model</option></select></label>
+  <label>Group by<select name="group"><option value="year" {{if eq .Group "year"}}selected{{end}}>Year</option><option value="month" {{if eq .Group "month"}}selected{{end}}>Month</option><option value="day" {{if eq .Group "day"}}selected{{end}}>Day</option><option value="model" {{if eq .Group "model"}}selected{{end}}>Model</option><option value="day-model" {{if eq .Group "day-model"}}selected{{end}}>Day × Model</option><option value="month-model" {{if eq .Group "month-model"}}selected{{end}}>Month × Model</option></select></label>
   <label>Agent<select name="agent"><option value="">All agents</option><option value="claude" {{if eq .AgentFilter "claude"}}selected{{end}}>Claude</option><option value="codex" {{if eq .AgentFilter "codex"}}selected{{end}}>Codex</option><option value="opencode" {{if eq .AgentFilter "opencode"}}selected{{end}}>OpenCode</option></select></label>
   <label>Project<select name="project"><option value="">All projects</option>{{range .Projects}}<option value="{{.}}" {{if eq $.ProjectFilter .}}selected{{end}}>{{shortPath .}}</option>{{end}}</select></label>
   <label>From<input type="date" name="from" value="{{.From}}"{{with .To}} max="{{.}}"{{end}}></label>
@@ -36,7 +36,7 @@
 </section>
 {{end}}
 {{if .ByAgent}}
-<h2>By {{.Group}}</h2>
+<h2>By {{.GroupLabel}}</h2>
 {{template "stats-table" .Periods}}
 <h2>By agent</h2>
 {{template "stats-table" .ByAgent}}

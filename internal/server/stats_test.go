@@ -59,6 +59,10 @@ func TestStatsPage(t *testing.T) {
 		{"?group=model", 200, "anthropic/claude-opus-test"},
 		{"?group=model", 200, "By model"},
 		{"?group=model", 200, `value="model" selected`},
+		{"?group=day-model", 200, "2026-01-31 · anthropic/claude-opus-test"},
+		{"?group=day-model", 200, "By day and model"},
+		{"?group=day-model", 200, `value="day-model" selected`},
+		{"?group=month-model", 200, "2026-01 · anthropic/claude-opus-test"},
 		{"", 200, "filters filters-labeled"},
 		{"", 200, `data-auto-submit`},
 		{"", 200, `<noscript><button class="chip" type="submit">Apply</button></noscript>`},
@@ -207,5 +211,51 @@ func TestStatsFoldsWorktrees(t *testing.T) {
 	repoBody, wtBody := get("?project=/r"), get("?project=/r/.devtainer/board/worktrees/T-1")
 	if strings.Contains(repoBody, "No sessions match") || strings.Contains(wtBody, "No sessions match") {
 		t.Errorf("project filters dropped sessions")
+	}
+}
+
+func TestStatsByDayAndModel(t *testing.T) {
+	d1 := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	d2 := d1.AddDate(0, 0, 1)
+	usage := func(model string, in int, cost float64) store.ModelUsage {
+		u := store.ModelUsage{Provider: "p", Model: model, Tokens: true, HasCost: true, Cost: cost, Billed: cost}
+		u.InputTokens = in
+		return u
+	}
+	sess := func(id string, at time.Time, in int, cost float64, us ...store.ModelUsage) store.Session {
+		return store.Session{Agent: "claude", ID: id, Started: at, InputTokens: in, HasTokens: true, HasCost: true, Cost: cost, Billed: cost, MessageCount: 5, Usage: us}
+	}
+	sessions := []store.Session{
+		sess("a", d1, 100, 2, usage("x", 100, 2)),
+		sess("b", d1, 150, 4, usage("x", 50, 1), usage("y", 80, 2)), // remainder -> unattributed
+		sess("c", d2, 10, 1, usage("y", 10, 1)),
+	}
+	total, rows, _ := aggregateStats(sessions, "day-model")
+	var labels []string
+	var cost float64
+	var tokens int
+	perDate := map[string]int{}
+	for _, r := range rows {
+		if !r.PerModel {
+			t.Fatalf("row %s not PerModel", r.Label)
+		}
+		labels = append(labels, r.Label)
+		cost += r.Cost
+		tokens += r.Tokens
+		perDate[r.period] += r.Tokens
+	}
+	want := "2026-03-11 · p/y,2026-03-10 · p/x,2026-03-10 · p/y,2026-03-10 · (unattributed)"
+	if got := strings.Join(labels, ","); got != want {
+		t.Fatalf("labels %s, want %s", got, want)
+	}
+	if math.Abs(cost-total.Cost) > 1e-9 || tokens != total.Tokens || perDate["2026-03-10"] != 250 || perDate["2026-03-11"] != 10 {
+		t.Fatalf("sums: cost %v/%v tokens %d/%d %v", cost, total.Cost, tokens, total.Tokens, perDate)
+	}
+	_, rows, _ = aggregateStats(sessions, "month-model")
+	if len(rows) != 3 || rows[0].Label != "2026-03 · p/x" && rows[0].Label != "2026-03 · p/y" {
+		t.Fatalf("month-model rows: %+v", rows)
+	}
+	if !strings.Contains(string(llmsTxt), "day-model") || !strings.Contains(string(llmsTxt), "month-model") {
+		t.Fatal("llms.txt does not mention day-model/month-model")
 	}
 }
